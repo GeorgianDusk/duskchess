@@ -1,0 +1,25 @@
+app = "duskchess-engine"
+primary_region = "fra"
+
+[build]
+  dockerfile = "deploy/stockfish-worker/Dockerfile"
+
+# One always-on worker. Only 6PN clients can reach its UCI gateway.
+[env]
+  HOST = "fly-local-6pn"
+  PORT = "8082"
+  NODE_ENV = "production"
+  STOCKFISH_BIN = "/usr/local/bin/stockfish"
+  NODES_PER_POSITION = "200000"
+  MAX_POSITIONS_PER_PLAYER = "40"
+  JOB_TIMEOUT_MS = "90000"
+  MAX_QUEUE = "16"
+  THRESHOLDS_CALIBRATED = "false"
+
+[[restart]]
+  policy = "always"
+
+[[vm]]
+  cpu_kind = "performance"
+  cpus = 1
+  memory = "2gb"

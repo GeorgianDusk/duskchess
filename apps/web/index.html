@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" style="color-scheme: dark">
+  <head>
+    <meta charset="utf-8" />
+    <script>
+      (function () {
+        // The theme of the last visit, before anything is drawn. `src/lib/site-theme.ts` has the same ids.
+        try { var theme = localStorage.getItem("duskchess.theme.v1"); } catch (_) {}
+        document.documentElement.dataset.theme = /^(?:arcade|classic|obsidian|hearth|tactical|cyber|grandmaster)$/.test(theme) ? theme : "arcade";
+        // Someone can land on /join/CODE, so relative files need the app's own folder as their base.
+        if (document.querySelector("base")) return;
+        // Two leading slashes would make the base another host.
+        var path = location.pathname.replace(/^\/+/, "/");
+        var root = path.replace(/(?:(?:join|play|watch)\/[^/]+|practice|profile|licences|recover|index\.html)\/*$/, "");
+        var base = document.createElement("base");
+        base.href = root.endsWith("/") ? root : "/";
+        document.head.prepend(base);
+      })();
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0A0D1A" />
+    <meta name="robots" content="noindex" />
+    <meta name="description" content="Play casual chess free, or challenge friends 1v1 for $DUSK. A personal project on the Dusk testnet." />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <title>Dusk.Chess</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>Dusk.Chess needs JavaScript.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

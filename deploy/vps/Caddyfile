@@ -1,0 +1,32 @@
+{
+	# Space-separated IPv4 and IPv6 prefixes, maintained by the operator.
+	servers {
+		trusted_proxies static {$CLOUDFLARE_CIDRS}
+		trusted_proxies_strict
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+{$GAME_DOMAIN} {
+	# Check the immediate peer, never a request-supplied forwarding header.
+	@outside not remote_ip {$CLOUDFLARE_CIDRS}
+	respond @outside 403
+
+	header {
+		-Server
+		-X-Powered-By
+		X-Content-Type-Options nosniff
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+
+	# Caddy handles the /ws upgrade and HTTPS redirect automatically.
+	reverse_proxy 127.0.0.1:8080 {
+		header_up -Forwarded
+		header_up -Fly-Client-IP
+		header_up -CF-Connecting-IP
+		header_up X-Real-IP {client_ip}
+		header_up X-Forwarded-For {client_ip}
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-Proto https
+	}
+}

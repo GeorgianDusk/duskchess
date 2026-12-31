@@ -1,0 +1,23 @@
+{
+  "name": "@duskchess/escrow-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser client for every DuskChess escrow on dusk:2: pinned drivers, exact values, funding evidence and recovery. Needs a Dusk node and nothing else.",
+  "exports": { ".": "./src/index.ts" },
+  "imports": { "#*": "./src/*.ts" },
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@dusk-network/connect": "0.7.1",
+    "@dusk-network/dusk-node": "0.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}

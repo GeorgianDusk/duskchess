@@ -1,0 +1,44 @@
+{
+  "name": "@duskchess/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DuskChess web app: open lobby, accessible board, staked matches on dusk:2, and a recovery page that needs no server.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "licences": "node scripts/licences.ts"
+  },
+  "dependencies": {
+    "@dusk-network/connect": "0.7.1",
+    "@dusk-network/contracts": "0.1.1",
+    "@dusk-network/dusk-node": "0.2.0",
+    "@duskchess/escrow-client": "workspace:*",
+    "@duskchess/game-record": "workspace:*",
+    "@duskchess/protocol": "workspace:*",
+    "@fontsource/chakra-petch": "5.3.1",
+    "@fontsource/fraunces": "5.3.2",
+    "@fontsource/ibm-plex-mono": "5.2.7",
+    "@fontsource/ibm-plex-sans": "5.2.8",
+    "@fontsource/oxanium": "5.3.1",
+    "@fontsource/playfair-display": "5.3.1",
+    "@fontsource/space-grotesk": "5.3.1",
+    "chess.js": "1.4.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "axe-core": "4.10.3",
+    "jsdom": "31.3.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}

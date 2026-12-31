@@ -1,0 +1,22 @@
+{
+  "name": "@duskchess/game-record",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DUSKCHESS_GAME_V1: canonical game record bytes, game_hash, PGN and replay checks. Runs in browsers and Node.",
+  "exports": { ".": "./src/index.ts" },
+  "imports": { "#*": "./src/*.ts" },
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "chess.js": "1.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}

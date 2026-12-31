@@ -1,0 +1,20 @@
+[package]
+name = "escrow-types"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+dusk-core = { version = "1.6", git = "https://github.com/dusk-network/rusk", tag = "dusk-core-1.6.0" }
+dusk-bytes = "0.1.7"
+dusk-forge = "0.3.0"
+rkyv = { version = "0.7", default-features = false, features = ["size_32", "alloc", "validation"] }
+bytecheck = { version = "0.6", default-features = false }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }
+
+[features]
+serde = ["dep:serde", "dusk-core/serde"]
+
+[dev-dependencies]
+sha2 = "0.10"
+hex = "0.4"
+bs58 = "0.5"

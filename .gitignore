@@ -1,0 +1,41 @@
+# Dependencies & build outputs
+node_modules/
+.pnpm-store/
+dist/
+build/
+.vite/
+target/
+pkg/
+*.wasm.map
+
+# Env & secrets (never commit keys, mnemonics, or wallet dirs)
+.env
+*.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.seed
+.dusk/
+.duskchess/
+rusk-wallet/
+
+# Referee signing history and database backups
+*.journal.json
+*.journal.json.lock
+*.journal.json.age
+*.sql.gz
+*.dump
+*.dump.age
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+
+# Test artifacts
+playwright-report/
+test-results/
+coverage/

@@ -1,0 +1,79 @@
+name: CI
+
+"on":
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  typescript:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: duskchess
+          POSTGRES_PASSWORD: duskchess_local
+          POSTGRES_DB: duskchess_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U duskchess -d duskchess_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://duskchess:duskchess_local@127.0.0.1:5432/duskchess_test
+      STOCKFISH_BIN: /usr/games/stockfish
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.18.0
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - name: Install Stockfish for the UCI tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends stockfish
+      - name: Install Chromium for web layout tests
+        run: pnpm --filter @duskchess/e2e exec playwright install --with-deps chromium
+      - name: Typecheck workspaces
+        run: |
+          pnpm typecheck:backend
+          pnpm typecheck:web
+          pnpm --filter @duskchess/escrow-client typecheck
+          pnpm --filter @duskchess/e2e typecheck
+      - name: Run unit and integration tests
+        run: |
+          pnpm test:backend
+          pnpm test:web
+          pnpm --filter @duskchess/escrow-client test
+      - run: pnpm build:web
+      - run: node deploy/scripts/check-release-gates.mjs
+
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [escrow-types, game-record, referee-signer, chain-helper]
+    defaults:
+      run:
+        working-directory: crates/${{ matrix.crate }}
+    env:
+      RUSTUP_TOOLCHAIN: 1.94.0
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked

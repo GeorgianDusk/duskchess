@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh the Cloudflare address ranges Caddy trusts
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /opt/duskchess/deploy/vps/refresh-cloudflare-ips.sh

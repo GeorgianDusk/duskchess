@@ -1,0 +1,10 @@
+**
+!package.json
+!pnpm-workspace.yaml
+!pnpm-lock.yaml
+!packages/game-record/package.json
+!packages/game-record/src/**/*.ts
+!packages/protocol/package.json
+!packages/protocol/src/**/*.ts
+!services/stockfish-worker/package.json
+!services/stockfish-worker/src/**/*.ts

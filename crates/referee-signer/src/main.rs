@@ -1,0 +1,103 @@
+use std::path::PathBuf;
+
+use anyhow::Result;
+use clap::{Args, Parser, Subcommand};
+use duskchess_referee_signer::{Referee, Snapshot, parse_hex32};
+use escrow_types::Outcome;
+
+#[derive(Parser)]
+#[command(version, about = "DuskChess testnet escrow referee")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Serve authenticated signing requests using an existing journal.
+    Serve(duskchess_referee_signer::ServeArgs),
+    /// Generate a key and its empty .journal.json file and print the base58 public key.
+    Keygen {
+        #[arg(long)]
+        out: PathBuf,
+        /// Replace both the key and its journal, discarding previous decisions.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Print the public key for DUSKCHESS_REFEREE_KEY_FILE.
+    Pubkey,
+    /// Sign a verification attestation for a funded match.
+    SignVerify(SignArgs),
+    /// Sign the final result of a funded or verifying match.
+    SignSettle {
+        #[command(flatten)]
+        args: SignArgs,
+        #[arg(long, value_parser = parse_outcome, value_name = "WhiteWin|BlackWin|Draw|Void")]
+        outcome: Outcome,
+    },
+}
+
+fn parse_outcome(name: &str) -> Result<Outcome, &'static str> {
+    match name {
+        "WhiteWin" => Ok(Outcome::WhiteWin),
+        "BlackWin" => Ok(Outcome::BlackWin),
+        "Draw" => Ok(Outcome::Draw),
+        "Void" => Ok(Outcome::Void),
+        _ => Err("expected WhiteWin, BlackWin, Draw, or Void"),
+    }
+}
+
+#[derive(Args)]
+struct SignArgs {
+    #[arg(long, value_parser = parse_hex32, value_name = "64-hex")]
+    match_id: [u8; 32],
+    #[arg(long, value_parser = parse_hex32, value_name = "64-hex")]
+    game_hash: [u8; 32],
+    /// Override the default <DUSKCHESS_REFEREE_KEY_FILE>.journal.json.
+    #[arg(long)]
+    journal: Option<PathBuf>,
+    /// Create a missing journal only on first use. Never resets an existing journal.
+    #[arg(long)]
+    init_journal: bool,
+    /// Offline testing only. Never use a fixture for live signing.
+    #[arg(long, required_unless_present = "node_url", conflicts_with_all = ["node_url", "contract_id"])]
+    unsafe_offline_fixture: Option<PathBuf>,
+    /// HTTPS node URL. HTTP is allowed only on localhost, 127.0.0.1 or [::1].
+    #[arg(long, requires = "contract_id")]
+    node_url: Option<String>,
+    #[arg(long, requires = "node_url", value_parser = parse_hex32, value_name = "64-hex")]
+    contract_id: Option<[u8; 32]>,
+}
+
+impl SignArgs {
+    fn sign(self, outcome: Option<Outcome>) -> Result<String> {
+        let referee = Referee::from_env()?;
+        let snapshot = match (self.unsafe_offline_fixture, self.node_url, self.contract_id) {
+            (Some(path), None, None) => Snapshot::from_fixture(&path)?,
+            (None, Some(url), Some(id)) => Snapshot::from_node(&url, id, self.match_id)?,
+            _ => anyhow::bail!(
+                "choose --unsafe-offline-fixture or both --node-url and --contract-id"
+            ),
+        };
+        referee.sign(
+            &snapshot,
+            self.match_id,
+            self.game_hash,
+            outcome,
+            self.journal.as_deref(),
+            self.init_journal,
+        )
+    }
+}
+
+fn main() -> Result<()> {
+    let output = match Cli::parse().command {
+        Command::Serve(args) => return args.run(),
+        Command::Keygen { out, force } => Referee::generate(&out, force)?,
+        Command::Pubkey => Referee::from_env()?.public_key(),
+        Command::SignVerify(args) => args.sign(None)?,
+        Command::SignSettle { args, outcome } => args.sign(Some(outcome))?,
+    };
+    println!("{output}");
+    Ok(())
+}

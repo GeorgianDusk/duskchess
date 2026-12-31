@@ -1,0 +1,29 @@
+app = "duskchess-signer"
+primary_region = "fra"
+
+[build]
+  dockerfile = "deploy/referee-signer/Dockerfile"
+
+# Exactly one Machine. Reuse its one volume and never run a parallel release.
+[deploy]
+  strategy = "rolling"
+
+[env]
+  SIGNER_BIND = "fly-local-6pn:8081"
+  DUSKCHESS_REFEREE_KEY_FILE = "/run/referee.key"
+
+[[files]]
+  guest_path = "/run/referee.key"
+  secret_name = "REFEREE_KEY_B64"
+
+[[mounts]]
+  source = "referee_journal"
+  destination = "/data"
+
+[[restart]]
+  policy = "always"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory = "512mb"

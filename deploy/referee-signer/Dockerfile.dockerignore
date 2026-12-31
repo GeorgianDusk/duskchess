@@ -1,0 +1,8 @@
+**
+!crates/escrow-types/Cargo.toml
+!crates/escrow-types/src/**/*.rs
+!crates/game-record/Cargo.toml
+!crates/game-record/src/**/*.rs
+!crates/referee-signer/Cargo.toml
+!crates/referee-signer/Cargo.lock
+!crates/referee-signer/src/**/*.rs

@@ -1,0 +1,8 @@
+[Unit]
+Description=DuskChess encrypted database and journal snapshot
+After=postgresql.service
+
+[Service]
+Type=oneshot
+# Stops the game and signer for a few seconds, calls backup.sh, then restarts what was running.
+ExecStart=/usr/bin/bash /opt/duskchess/deploy/vps/nightly-backup.sh

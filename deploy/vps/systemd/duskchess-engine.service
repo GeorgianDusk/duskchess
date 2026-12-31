@@ -1,0 +1,30 @@
+[Unit]
+Description=DuskChess local Stockfish worker
+After=network.target
+
+[Service]
+User=duskchess-engine
+Group=duskchess-engine
+WorkingDirectory=/opt/duskchess/services/stockfish-worker
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8082
+Environment=STOCKFISH_BIN=/usr/local/bin/stockfish
+ExecStart=/usr/bin/node --env-file=/etc/duskchess/engine.env src/main.ts
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+CPUQuota=80%
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

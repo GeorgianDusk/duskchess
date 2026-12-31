@@ -1,0 +1,28 @@
+[Unit]
+Description=DuskChess referee with existing decision journal
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/var/lib/duskchess-signer
+AssertPathIsMountPoint=/var/lib/duskchess-signer
+AssertFileNotEmpty=/var/lib/duskchess-signer/referee.journal.json
+
+[Service]
+User=duskchess-signer
+Group=duskchess-signer
+EnvironmentFile=/etc/duskchess/signer.env
+ExecStart=/usr/local/bin/duskchess-referee-signer serve --bind 127.0.0.1:8081 --journal /var/lib/duskchess-signer/referee.journal.json --contract-id ${ESCROW_CONTRACT_ID} --node-url ${NODE_URL}
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/var/lib/duskchess-signer
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

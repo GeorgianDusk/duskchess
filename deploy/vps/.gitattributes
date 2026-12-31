@@ -1,0 +1,2 @@
+# These run on Linux. CRLF from a Windows checkout would break Bash and systemd.
+* text=auto eol=lf

@@ -1,0 +1,222 @@
+/**
+ * Getting money back with nothing but a Dusk node.
+ *
+ * No server, account system or referee is involved. A test in `apps/web` fails if this package or the
+ * recovery page ever imports server code or names another host.
+ */
+import { BLOCK_SECONDS, DEFAULT_GAS_LIMIT } from "#deployments";
+import type { FundsList } from "#pages";
+import { creatorOf, expiryHeight, heldFor, isPayable, type MatchRecord } from "#records";
+import { formatDusk, parseAccount, parseBytes32Hex, ValueError } from "#values";
+
+export type RecoveryStep = "cancel" | "expire" | "claim" | "claim_for" | "wait" | "done" | "unknown_match";
+
+export type RecoveryPlan = Readonly<{
+  step: RecoveryStep;
+  /** The contract function to call now, or null when there is nothing to send. */
+  fnName: "cancel_match" | "expire" | "claim" | "claim_for" | null;
+  /** What to do after this one is final. */
+  then: "claim" | "claim_for" | null;
+  /** Whose money moves, or null when it isn't about one player. */
+  beneficiary: string | null;
+  amountLux: bigint;
+  headline: string;
+  detail: string;
+  blocksRemaining: bigint | null;
+}>;
+
+/** "about 5 min". Blocks decide; this only helps a person plan. */
+export function aboutDuration(blocks: bigint, blockSeconds: number = BLOCK_SECONDS): string {
+  const seconds = Number(blocks) * blockSeconds;
+  if (seconds < 90) return `~${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 90) return `~${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 === 0 ? `~${hours} h` : `~${hours} h ${minutes % 60} min`;
+}
+
+const blocksText = (n: bigint): string => `${n} block${n === 1n ? "" : "s"}`;
+
+/**
+ * The single next step for one match.
+ *
+ * `viewer` is the account whose money is being looked for. `signer` is the connected account, or
+ * null when nothing is connected, in which case the steps assume the viewer signs.
+ */
+export function planRecovery(input: {
+  match: MatchRecord | null;
+  height: bigint;
+  viewer: string | null;
+  signer?: string | null;
+}): RecoveryPlan {
+  const { match, height, viewer } = input;
+  const signer = input.signer ?? viewer;
+  const plan = (
+    step: RecoveryStep,
+    headline: string,
+    detail: string,
+    rest: Partial<Pick<RecoveryPlan, "fnName" | "then" | "beneficiary" | "amountLux" | "blocksRemaining">> = {}
+  ): RecoveryPlan =>
+    Object.freeze({
+      step,
+      headline,
+      detail,
+      fnName: null,
+      then: null,
+      beneficiary: null,
+      amountLux: 0n,
+      blocksRemaining: null,
+      ...rest,
+    });
+
+  if (!match) {
+    return plan("unknown_match", "No match with this ID", "The contract answered that it has no such match. Check the ID.");
+  }
+
+  // Look for the viewer's own money first, then whoever is still owed.
+  const owed = [viewer, match.white, match.black].find((a) => a !== null && heldFor(match, a) > 0n) ?? null;
+  const amountLux = owed ? heldFor(match, owed) : 0n;
+  const payout = owed !== null && owed === signer ? "claim" : "claim_for";
+  const money = { beneficiary: owed, amountLux };
+
+  if (isPayable(match.state) && owed) {
+    return payout === "claim"
+      ? plan("claim", `Claim ${formatDusk(amountLux)}`, "The match is finished. This pays your own account.", {
+          ...money,
+          fnName: "claim",
+        })
+      : plan(
+          "claim_for",
+          `Send ${formatDusk(amountLux)} to its owner`,
+          "The match is finished. Anyone can send this, and it can only go to the recorded player.",
+          { ...money, fnName: "claim_for" }
+        );
+  }
+
+  const deadline = expiryHeight(match);
+  if (deadline === null) {
+    return plan("done", "Nothing left to recover", "Every payout from this match has been claimed.");
+  }
+
+  if (match.state === "Created" && signer !== null && signer === creatorOf(match)) {
+    return plan("cancel", "Cancel, then claim", `Nobody has joined. Cancelling frees your ${formatDusk(amountLux)} at any time.`, {
+      ...money,
+      fnName: "cancel_match",
+      then: "claim",
+    });
+  }
+
+  if (height >= deadline) {
+    return plan(
+      "expire",
+      "Expire, then claim",
+      `The deadline was block ${deadline}. Any public account can expire the match, then ${
+        match.state === "Created" ? "the stake goes back to its owner" : "both stakes go back to their owners"
+      }.`,
+      { ...money, fnName: "expire", then: payout }
+    );
+  }
+
+  const blocksRemaining = deadline - height;
+  return plan(
+    "wait",
+    `Refund opens in ${blocksText(blocksRemaining)} (${aboutDuration(blocksRemaining)})`,
+    match.state === "Created"
+      ? `The creator can cancel right now. Anyone can expire the match from block ${deadline}.`
+      : `If no result is settled first, anyone can expire the match from block ${deadline}.`,
+    { ...money, blocksRemaining }
+  );
+}
+
+/** Stands in for an account nobody has given yet. */
+export const ADDRESS_PLACEHOLDER = "YOUR_PUBLIC_ACCOUNT";
+
+/** A match ID and an archived public key, 32 and 200 bytes. Both compiled drivers write `claim_for` this way. */
+const CLAIM_FOR_HEX = 2 * (32 + 200);
+
+/**
+ * The same step for `rusk-wallet`. One line, so it pastes into bash and PowerShell alike, and every
+ * part is validated, so nothing from the chain or a form can add to the command.
+ *
+ * `join_match`, `cancel_match`, `expire` and `claim` take the 32 raw bytes of the match ID.
+ * `claim_for` also takes the player's key, so its bytes come from the pinned driver.
+ */
+export function recoveryCommand(input: {
+  fnName: "cancel_match" | "expire" | "claim" | "claim_for";
+  contractId: string;
+  matchId: string;
+  address: string | null;
+  /** Hex from `encodeHex`. Required for `claim_for` and ignored otherwise. */
+  encodedArgs?: string | null;
+}): string {
+  const contractId = parseBytes32Hex(input.contractId, "The contract ID");
+  const address = input.address === null ? ADDRESS_PLACEHOLDER : parseAccount(input.address);
+  let fnArgs = parseBytes32Hex(input.matchId, "The match ID");
+  if (input.fnName === "claim_for") {
+    const { encodedArgs } = input;
+    // Cut short, it would still paste and send, and then burn its whole gas limit.
+    if (encodedArgs?.length !== CLAIM_FOR_HEX || !/^[0-9a-f]+$/.test(encodedArgs) || !encodedArgs.startsWith(fnArgs)) {
+      throw new ValueError("claim_for needs its arguments encoded by the driver.");
+    }
+    fnArgs = encodedArgs;
+  }
+  return (
+    `rusk-wallet --network testnet contract-call --address ${address} --contract-id ${contractId}` +
+    ` --fn-name ${input.fnName} --fn-args ${fnArgs} --gas-limit ${DEFAULT_GAS_LIMIT}`
+  );
+}
+
+/** Records older than this aren't acted on, even if no read has failed. */
+export const MAX_RECORD_AGE_BLOCKS = 6n;
+
+/**
+ * Why records on screen may no longer match the chain, or null while they can be acted on. A copied
+ * command gets no check before it is sent, so an old record must not produce one. Without a height nobody
+ * can say how old they are, and records from a later block than the chain's belong to another view of it.
+ */
+export function staleRecords(input: { readAt: bigint; height: bigint | null; error: string | null }): string | null {
+  const { readAt, height, error } = input;
+  if (error !== null) return error;
+  if (height === null) return `These records were read at block ${readAt}, and the chain's height isn't known yet.`;
+  return height < readAt || height - readAt > MAX_RECORD_AGE_BLOCKS
+    ? `These records were read at block ${readAt}, and the chain is at block ${height}.`
+    : null;
+}
+
+export type RecoverableMatch = Readonly<{ matchId: string; match: MatchRecord | null; error: string | null }>;
+
+export type RecoverableMatches = Readonly<{
+  matches: readonly RecoverableMatch[];
+  /** The contract may hold more matches than are listed here. */
+  truncated: boolean;
+  /** Pass it as `after` to look at the matches behind these. Null if there are none, or if the list can't be continued. */
+  nextCursor: string | null;
+}>;
+
+/** Every match holding this account's money, or those behind `after`. One unreadable match doesn't hide the others. */
+export async function loadRecoverable(
+  escrow: {
+    matchesWithFunds(account: string, after?: string): Promise<FundsList>;
+    readMatch(matchId: string): Promise<MatchRecord | null>;
+  },
+  account: string,
+  after?: string
+): Promise<RecoverableMatches> {
+  const { ids, truncated, nextCursor } = await escrow.matchesWithFunds(account, after);
+  const found: RecoverableMatch[] = [];
+  const BATCH = 6;
+  for (let i = 0; i < ids.length; i += BATCH) {
+    found.push(
+      ...(await Promise.all(
+        ids.slice(i, i + BATCH).map(async (matchId): Promise<RecoverableMatch> => {
+          try {
+            return { matchId, match: await escrow.readMatch(matchId), error: null };
+          } catch (error) {
+            return { matchId, match: null, error: error instanceof Error ? error.message : "Couldn't read this match." };
+          }
+        })
+      ))
+    );
+  }
+  return { matches: found, truncated, nextCursor };
+}

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="320" viewBox="0 0 300 320" fill="none">
+<!-- The knight of the Cyber set as a projection. Original work for Dusk.Chess, Apache-2.0. -->
+<defs>
+<linearGradient id="a" x1="0" y1="0" x2=".25" y2="1"><stop offset=".15" stop-color="#38f6ff"/><stop offset="1" stop-color="#a26bff"/></linearGradient>
+<linearGradient id="c" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#7a5cff" stop-opacity=".5"/><stop offset="1" stop-color="#38f6ff" stop-opacity="0"/></linearGradient>
+<radialGradient id="p"><stop offset="0" stop-color="#9a80ff" stop-opacity=".75"/><stop offset="1" stop-color="#503cdc" stop-opacity="0"/></radialGradient>
+<pattern id="l" width="10" height="4" patternUnits="userSpaceOnUse"><path d="M0 0h10v2H0z" fill="#fff"/><path d="M0 2h10v2H0z" fill="#fff" fill-opacity=".3"/></pattern>
+<mask id="m"><path d="M0 0h300v320H0z" fill="url(#l)"/></mask>
+<filter id="b" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="1.1"/></filter>
+</defs>
+<path d="M104 278h92l70-268H34z" fill="url(#c)"/>
+<g transform="translate(-6 -6) scale(7.1)" stroke-linejoin="miter">
+<path d="M19.6 4.2L23.8 9L30 11.6L34.6 17.8L36 26L32.6 35L14 35L15 30.4L21.6 23.8L17.2 24.6L13.8 28.4L9.4 27.8L7.4 23.6L10.4 18L16.6 11.4z" stroke="url(#a)" stroke-width="1.6" opacity=".7" filter="url(#b)"/></g>
+<g mask="url(#m)"><path transform="translate(-6 -6) scale(7.1)" d="M19.6 4.2L23.8 9L30 11.6L34.6 17.8L36 26L32.6 35L14 35L15 30.4L21.6 23.8L17.2 24.6L13.8 28.4L9.4 27.8L7.4 23.6L10.4 18L16.6 11.4z" fill="url(#a)" fill-opacity=".34"/></g>
+<g transform="translate(-6 -6) scale(7.1)"><path d="M23.8 9L30 11.6L34.6 17.8L36 26L32.6 35L28.4 35L30.8 26.4L29.4 19z" fill="url(#a)" fill-opacity=".28"/><path d="M30 11.6L27.4 16M34.6 17.8L29.8 20.4M36 26L30.6 27.4M23.8 9L26 16.4L27 25.4L22 35M20.6 11.6L13.6 19.4L10.6 24.6" stroke="url(#a)" stroke-width=".22" opacity=".8"/><path d="M19.6 4.2L23.8 9L30 11.6L34.6 17.8L36 26L32.6 35L14 35L15 30.4L21.6 23.8L17.2 24.6L13.8 28.4L9.4 27.8L7.4 23.6L10.4 18L16.6 11.4z" stroke="url(#a)" stroke-width=".42"/><path d="M15.4 18L20.2 14.2L19.6 17.8z" fill="#e6fdff"/></g>
+<ellipse cx="150" cy="278" rx="118" ry="24" fill="url(#p)"/>
+<g stroke="#38f6ff"><ellipse cx="150" cy="278" rx="82" ry="14" stroke-width="2"/><ellipse cx="150" cy="278" rx="62" ry="10" opacity=".6"/><ellipse cx="150" cy="278" rx="106" ry="19" opacity=".35"/></g>
+</svg>

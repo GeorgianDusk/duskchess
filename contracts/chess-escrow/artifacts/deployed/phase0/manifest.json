@@ -1,0 +1,10 @@
+{
+    "driver_sha256":  "92c3a18a22ab50853e87c6b951a30f7110519b9ff23969e8acd39eefdca2fd92",
+    "driver_file":  "chess_escrow_p0_driver.wasm",
+    "deploy_tx":  "5cd4df32b2ed6598cb7379f1c21698d2cc68ec9f3b6a900fe555b6112061c10a",
+    "network":  "dusk:2",
+    "contract_id":  "6f25c02399c6b9b5ed327755db3e8b9cece53233a4e2ce5ffc12ee68724edd7f",
+    "supports_paging":  false,
+    "deploy_block":  5252517,
+    "driver_bytes":  420375
+}

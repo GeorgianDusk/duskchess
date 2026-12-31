@@ -1,0 +1,20 @@
+{
+  "name": "duskchess",
+  "version": "0.2.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Dusk.Chess — 1v1 chess with optional non-custodial escrow on Dusk L1 Testnet (dusk:2)",
+  "packageManager": "pnpm@11.7.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @duskchess/web dev",
+    "build:web": "pnpm --filter @duskchess/web build",
+    "typecheck:web": "pnpm --filter @duskchess/web typecheck",
+    "test:web": "pnpm --filter @duskchess/web test",
+    "dev:server": "pnpm --filter @duskchess/game-server start",
+    "dev:engine": "pnpm --filter @duskchess/stockfish-worker start",
+    "typecheck:backend": "pnpm --filter @duskchess/game-record typecheck && pnpm --filter @duskchess/protocol typecheck && pnpm --filter @duskchess/stockfish-worker typecheck && pnpm --filter @duskchess/game-server typecheck",
+    "test:backend": "pnpm --filter @duskchess/game-record test && pnpm --filter @duskchess/protocol test && pnpm --filter @duskchess/stockfish-worker test && pnpm --filter @duskchess/game-server test",
+    "test:e2e": "pnpm --filter @duskchess/e2e test",
+    "verify": "pnpm typecheck:backend && pnpm typecheck:web && pnpm test:backend && pnpm test:web && node deploy/scripts/check-release-gates.mjs"
+  }
+}

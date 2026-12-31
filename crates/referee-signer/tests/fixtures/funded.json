@@ -1,0 +1,37 @@
+{
+  "current_height": 100,
+  "finalized_height": 99,
+  "match_id": "1111111111111111111111111111111111111111111111111111111111111111",
+  "status": {
+    "chain_id": 2,
+    "contract_id": "cececececececececececececececececececececececececececececececece",
+    "referee_pk": "mS1dNRvQS81AJyLWxavvKPkaBMNb38iVqYnAPASANGR1sSWAty97q28pzEhLcqTRQppC8JyFDL71bg3gbAboT35SaH5bgHjMyGziwBYarYpDFVWCcijN9pUrvwcYpYLfNHu",
+    "timing": {
+      "join_window_blocks": 10,
+      "max_game_blocks": 10,
+      "verification_hold_blocks": 4,
+      "outage_margin_blocks": 2
+    },
+    "paused": false,
+    "total_locked_lux": 2000000000,
+    "match_count": 1,
+    "max_stake_lux": 2000000000,
+    "max_total_locked_lux": 20000000000
+  },
+  "record": {
+    "white": "21fgJjUnU3xLvL2GHfMZbiqeGudgBNKt9pEfuroZ78hfoyFEYBA5hGKhEjUeqT7N3ggNQ5gn7yM1ZGqtbm27hMxFc2o4on8wnhmu93tXNJf1Sk2zxh8uF2FQgMLZsKAHn9Y6",
+    "black": "pGZyfpkeZmUfVRDQocDpP9UaGavrFyVrCNWZugtEhd7sVCy3YamN6Z6U7WqATrzzAG9S68wpRnFAoXR7uA9oorP7JAjvTZiojQiVpBX9vJx3B9cRmQPY6NNWRQebSiQFPh7",
+    "creator_side": "White",
+    "state": "Funded",
+    "resolution": "Pending",
+    "stake_lux": 1000000000,
+    "white_lux": 1000000000,
+    "black_lux": 1000000000,
+    "created_at": 85,
+    "join_deadline": 95,
+    "funded_at": 90,
+    "settlement_deadline": 106,
+    "verification_at": 0,
+    "game_hash": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  }
+}

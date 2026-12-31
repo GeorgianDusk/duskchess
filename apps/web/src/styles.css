@@ -1,0 +1,5176 @@
+/*
+ * Dark only (DC-02), in seven themes (DC-16). Every colour stands here once, in a theme or a board, and everything below
+ * mixes from these. `lib/site-theme.ts` puts the theme on the page, and a preview can carry one of its own.
+ */
+@import "@fontsource/ibm-plex-sans/latin-400.css";
+@import "@fontsource/ibm-plex-sans/latin-500.css";
+@import "@fontsource/ibm-plex-sans/latin-600.css";
+@import "@fontsource/ibm-plex-sans/latin-700.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-500.css";
+@import "@fontsource/ibm-plex-mono/latin-600.css";
+@import "@fontsource/oxanium/latin-600.css";
+@import "@fontsource/oxanium/latin-700.css";
+@import "@fontsource/fraunces/latin-600.css";
+@import "@fontsource/fraunces/latin-700.css";
+@import "@fontsource/chakra-petch/latin-500.css";
+@import "@fontsource/chakra-petch/latin-600.css";
+@import "@fontsource/chakra-petch/latin-700.css";
+@import "@fontsource/space-grotesk/latin-500.css";
+@import "@fontsource/space-grotesk/latin-600.css";
+@import "@fontsource/space-grotesk/latin-700.css";
+@import "@fontsource/playfair-display/latin-600.css";
+@import "@fontsource/playfair-display/latin-700.css";
+
+:root {
+  color-scheme: dark;
+  /* Every mark on a board is a shape in this one ink, at 4.5:1 or more on every square of every board. */
+  --ink: #0b0e14;
+  --plex: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  --gutter: clamp(1rem, 4vw, 2.5rem);
+  /* Lines the header, content and footer up at every width. */
+  --edge: max(var(--gutter), calc((100% - 90rem) / 2 + var(--gutter)));
+  /* All the heights around a full-size board on a desktop: header, footer, padding and both player bars. */
+  --bar: 2.5rem;
+  --pad: 0.625rem;
+  --chrome: 11.875rem;
+  /* What a notice above the page takes up. The page sets it, and the board makes room, so nothing has to scroll. */
+  --banners: 0px;
+  --board: clamp(18rem, calc(100dvh - var(--chrome) - var(--banners)), 48rem);
+}
+
+@media (min-height: 50rem) {
+  :root {
+    --bar: 3.25rem;
+    --pad: 1.25rem;
+    --chrome: 14.625rem;
+  }
+}
+
+/*
+ * The themes. Each one names everything, so a preview never borrows from the page around it.
+ *   raised      one step up: chosen tabs, open drawers, anything that floats
+ *   border      controls, at 3:1 or more. `line` is for dividers that only decorate.
+ *   highlight   the second colour. `gleam` and `lip` are the lit and the shaded edge of the accent.
+ *   shade       the darkest tone, for shadows. `glow` is the light in the room.
+ *   frame       the material around the board, taken from the board's own room, so no page grows by it
+ */
+:root,
+[data-theme="arcade"] {
+  --bg: #0a0d1a;
+  --surface: #12162c;
+  --raised: #1a2042;
+  --text: #f1f3ff;
+  --muted: #a4add6;
+  --accent: #38f99a;
+  --on-accent: #04160d;
+  --gleam: #b4ffd8;
+  --lip: #16a862;
+  --highlight: #ffbd39;
+  --success: #38f99a;
+  --success-wash: #0e2b2a;
+  --warning: #ffbd39;
+  --danger: #ff8290;
+  --danger-wash: #2c1228;
+  --border: #6673c4;
+  --line: #39447f;
+  --shade: #04050b;
+  --glow: #3a2a86;
+  --display: "Oxanium", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --display-weight: 700;
+  --display-track: 0.01em;
+  --ui: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --ui-size: 0.9375rem;
+  --radius: 0px;
+  --radius-lg: 0px;
+  --radius-pill: 0px;
+  --stroke: 2px;
+  --card: var(--surface);
+  --card-shadow: 4px 4px 0 var(--shade);
+  --button: linear-gradient(color-mix(in srgb, var(--border) 34%, var(--raised)) 0 2px, var(--raised) 2px);
+  --button-shadow: 3px 3px 0 var(--shade);
+  --cta: linear-gradient(var(--gleam) 0 3px, var(--accent) 3px calc(100% - 5px), var(--lip) calc(100% - 5px));
+  --cta-edge: var(--shade);
+  --cta-shadow: 4px 4px 0 var(--shade);
+  --frame: 0.5rem;
+  --panel: 0.875rem;
+  --hero-size: clamp(2rem, 6.2dvh, 3.5rem);
+}
+
+[data-theme="classic"] {
+  --bg: #21201d;
+  --surface: #2c2a27;
+  --raised: #383531;
+  --text: #f0eee9;
+  --muted: #b5b1a8;
+  --accent: #8ec957;
+  --on-accent: #14200a;
+  --gleam: #a5dc70;
+  --lip: #557f2d;
+  --highlight: #f0c15c;
+  --success: #a3d86c;
+  --success-wash: #2a3320;
+  --warning: #f0c15c;
+  --danger: #ff9a8c;
+  --danger-wash: #3b2420;
+  --border: #8a867d;
+  --line: #413e39;
+  --shade: #161512;
+  --glow: #45413b;
+  --display: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --display-weight: 700;
+  --display-track: -0.02em;
+  --ui: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --ui-size: 0.9375rem;
+  --radius: 6px;
+  --radius-lg: 8px;
+  --radius-pill: 8px;
+  --stroke: 1px;
+  --card: var(--surface);
+  --card-shadow: 0 2px 0 color-mix(in srgb, var(--shade) 55%, transparent);
+  --button: var(--raised);
+  --button-shadow: inset 0 -2px 0 color-mix(in srgb, var(--shade) 55%, transparent);
+  --cta: var(--accent);
+  --cta-edge: transparent;
+  --cta-shadow: inset 0 -3px 0 color-mix(in srgb, var(--lip) 92%, transparent), 0 2px 0 color-mix(in srgb, var(--shade) 40%, transparent);
+  --frame: 0px;
+  --panel: 0.875rem;
+  --hero-size: clamp(2.25rem, 7dvh, 4rem);
+}
+
+[data-theme="obsidian"] {
+  --bg: #050608;
+  --surface: #101318;
+  --raised: #1c2027;
+  --text: #f3f5f7;
+  --muted: #a3a9b2;
+  --accent: #34d399;
+  --on-accent: #03130c;
+  --gleam: #7cecc4;
+  --lip: #1b8f66;
+  --highlight: #d9dee5;
+  --success: #34d399;
+  --success-wash: #0b2219;
+  --warning: #f0c674;
+  --danger: #ff8585;
+  --danger-wash: #28141a;
+  --border: #6c7480;
+  --line: #2a3038;
+  --shade: #000000;
+  --glow: #dfe8f5;
+  --display: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --display-weight: 500;
+  --display-track: -0.045em;
+  --ui: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --ui-size: 0.9375rem;
+  --radius: 12px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+  --stroke: 1px;
+  --card: linear-gradient(color-mix(in srgb, var(--text) 9%, transparent), color-mix(in srgb, var(--text) 3%, transparent)), color-mix(in srgb, var(--surface) 62%, transparent);
+  --card-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 26%, transparent), 0 14px 34px color-mix(in srgb, var(--shade) 48%, transparent);
+  --button: color-mix(in srgb, var(--text) 9%, transparent);
+  --button-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 20%, transparent);
+  --cta: linear-gradient(color-mix(in srgb, var(--gleam) 45%, var(--accent)), var(--accent));
+  --cta-edge: transparent;
+  --cta-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 55%, transparent), 0 10px 28px color-mix(in srgb, var(--accent) 24%, transparent);
+  --frame: 0px;
+  --panel: 1rem;
+  --hero-size: clamp(2.25rem, 7.4dvh, 4.25rem);
+}
+
+[data-theme="hearth"] {
+  --bg: #14100d;
+  --surface: #1f1915;
+  --raised: #2c2018;
+  --text: #f7ecdc;
+  --muted: #b9a68f;
+  --accent: #f29938;
+  --on-accent: #2b1405;
+  --gleam: #ffd486;
+  --lip: #8a430d;
+  --highlight: #f6c96e;
+  --success: #a5cf7d;
+  --success-wash: #20281a;
+  --warning: #f6c96e;
+  --danger: #ff9179;
+  --danger-wash: #351b14;
+  --border: #967756;
+  --line: #4a3524;
+  --shade: #0a0604;
+  --glow: #c8661c;
+  --display: "Fraunces", Georgia, serif;
+  --display-weight: 600;
+  --display-track: -0.02em;
+  --ui: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --ui-size: 0.9375rem;
+  --radius: 10px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+  --stroke: 1px;
+  --card: linear-gradient(color-mix(in srgb, var(--raised) 88%, transparent), color-mix(in srgb, var(--surface) 92%, transparent));
+  --card-shadow: inset 0 1px 0 color-mix(in srgb, var(--gleam) 18%, transparent), 0 8px 22px color-mix(in srgb, var(--shade) 55%, transparent);
+  --button: var(--raised);
+  --button-shadow: inset 0 1px 0 color-mix(in srgb, var(--gleam) 16%, transparent), 0 2px 0 var(--shade);
+  --cta: radial-gradient(120% 90% at 50% 0, var(--gleam), var(--accent) 62%);
+  --cta-edge: transparent;
+  --cta-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 60%, transparent), inset 0 -2px 0 color-mix(in srgb, var(--lip) 60%, transparent), 0 3px 0 var(--lip), 0 6px 26px color-mix(in srgb, var(--accent) 30%, transparent);
+  --frame: 0.875rem;
+  --panel: 0px;
+  --hero-size: clamp(2.5rem, 8dvh, 4.75rem);
+}
+
+[data-theme="tactical"] {
+  --bg: #0b0e11;
+  --surface: #10151a;
+  --raised: #18212a;
+  --text: #e9f0f3;
+  --muted: #94a6b2;
+  --accent: #2be89b;
+  --on-accent: #04150d;
+  --gleam: #8ff5cb;
+  --lip: #1b7f5a;
+  --highlight: #f5a623;
+  --success: #2be89b;
+  --success-wash: #0f241d;
+  --warning: #f5a623;
+  --danger: #ff7d74;
+  --danger-wash: #2a171a;
+  --border: #647785;
+  --line: #26313a;
+  --shade: #050709;
+  --glow: #a9c8d8;
+  --display: "Chakra Petch", "IBM Plex Sans", sans-serif;
+  --display-weight: 600;
+  --display-track: -0.01em;
+  --ui: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --ui-size: 0.9375rem;
+  --radius: 0px;
+  --radius-lg: 0px;
+  --radius-pill: 0px;
+  --stroke: 1px;
+  --card: color-mix(in srgb, var(--surface) 86%, transparent);
+  --card-shadow: none;
+  --button: color-mix(in srgb, var(--raised) 70%, var(--surface));
+  --button-shadow: none;
+  --cta: var(--accent);
+  --cta-edge: var(--accent);
+  --cta-shadow: none;
+  --frame: 0px;
+  --panel: 1rem;
+  --hero-size: clamp(2.5rem, 8dvh, 4.5rem);
+}
+
+[data-theme="cyber"] {
+  --bg: #060714;
+  --surface: #0b0d22;
+  --raised: #161a3c;
+  --text: #eef2ff;
+  --muted: #a0a6cc;
+  --accent: #38f6ff;
+  --on-accent: #04121a;
+  --gleam: #b4fcff;
+  --lip: #1fc3d8;
+  --highlight: #b48aff;
+  --success: #4df0b0;
+  --success-wash: #0a2630;
+  --warning: #ffcf5a;
+  --danger: #ff7f9f;
+  --danger-wash: #2c1030;
+  --border: #6a71b8;
+  --line: #2c3170;
+  --shade: #03040c;
+  --glow: #7040ec;
+  --display: "Space Grotesk", "IBM Plex Sans", sans-serif;
+  --display-weight: 700;
+  --display-track: -0.02em;
+  --ui: "Space Grotesk", "IBM Plex Sans", sans-serif;
+  --ui-size: 0.9375rem;
+  --radius: 3px;
+  --radius-lg: 4px;
+  --radius-pill: 4px;
+  --stroke: 1px;
+  --card: linear-gradient(170deg, color-mix(in srgb, var(--raised) 60%, var(--surface)), var(--surface) 45%, color-mix(in srgb, var(--glow) 10%, var(--surface)));
+  --card-shadow: 0 0 34px color-mix(in srgb, var(--glow) 16%, transparent);
+  --button: color-mix(in srgb, var(--raised) 78%, var(--surface));
+  --button-shadow: none;
+  --cta: linear-gradient(var(--gleam) 0 2px, var(--accent) 2px 60%, color-mix(in srgb, var(--lip) 60%, var(--accent)));
+  --cta-edge: transparent;
+  --cta-shadow: none;
+  --frame: 2px;
+  --panel: 1rem;
+  --hero-size: clamp(2.25rem, 7dvh, 4rem);
+}
+
+[data-theme="grandmaster"] {
+  --bg: #110e0c;
+  --surface: #1a1613;
+  --raised: #261f19;
+  --text: #f3eadc;
+  --muted: #b3a595;
+  --accent: #cfa866;
+  --on-accent: #21160a;
+  --gleam: #f1dcb0;
+  --lip: #8a632c;
+  --highlight: #ecd2a0;
+  --success: #a6c98a;
+  --success-wash: #1f2619;
+  --warning: #ecbf62;
+  --danger: #f2917e;
+  --danger-wash: #331a16;
+  --border: #8c7352;
+  --line: #40321f;
+  --shade: #080504;
+  --glow: #6e4a2a;
+  --display: "Playfair Display", Georgia, serif;
+  --display-weight: 600;
+  --display-track: -0.015em;
+  --ui: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --ui-size: 0.9375rem;
+  --radius: 2px;
+  --radius-lg: 3px;
+  --radius-pill: 2px;
+  --stroke: 1px;
+  --card: linear-gradient(color-mix(in srgb, var(--raised) 60%, var(--surface)), var(--surface));
+  --card-shadow: inset 0 1px 0 color-mix(in srgb, var(--gleam) 12%, transparent), 0 10px 26px color-mix(in srgb, var(--shade) 60%, transparent);
+  --button: linear-gradient(var(--raised), var(--surface));
+  --button-shadow: inset 0 1px 0 color-mix(in srgb, var(--gleam) 12%, transparent), 0 3px 8px color-mix(in srgb, var(--shade) 45%, transparent);
+  --cta: repeating-linear-gradient(90deg, color-mix(in srgb, var(--text) 9%, transparent) 0 1px, transparent 1px 3px, color-mix(in srgb, var(--lip) 12%, transparent) 3px 4px, transparent 4px 6px), linear-gradient(172deg, var(--gleam), var(--accent) 46%, color-mix(in srgb, var(--gleam) 42%, var(--accent)));
+  --cta-edge: var(--lip);
+  --cta-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 70%, transparent), 0 8px 20px color-mix(in srgb, var(--shade) 60%, transparent);
+  --frame: 1.125rem;
+  --panel: 1rem;
+  --hero-size: clamp(2.5rem, 8dvh, 4.75rem);
+}
+
+/* The seven boards. Whatever shows squares carries `data-board`, so previews can differ from the page around them. */
+[data-board="arcade"] {
+  --square-light: #d4f2df;
+  --square-dark: #4e9e79;
+}
+
+[data-board="green"] {
+  --square-light: #ebecd0;
+  --square-dark: #779556;
+}
+
+[data-board="walnut"] {
+  --square-light: #f0d9b5;
+  --square-dark: #b58863;
+}
+
+[data-board="cyber"] {
+  --square-light: #b8d8f0;
+  --square-dark: #7082c7;
+}
+
+[data-board="tactical"] {
+  --square-light: #cfd6c9;
+  --square-dark: #6f856b;
+}
+
+[data-board="dusk"] {
+  --square-light: #b4c2da;
+  --square-dark: #6b81ab;
+}
+
+[data-board="midnight"] {
+  --square-light: #9ba7b8;
+  --square-dark: #6c7c92;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 1rem/1.5 var(--ui);
+  /* People choose their names, and one can be a single long word. */
+  overflow-wrap: break-word;
+}
+
+/* The room behind everything, still while the page scrolls. Each theme paints its own, further down. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+#root {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+dl,
+dd,
+pre {
+  margin: 0;
+}
+
+h1,
+h2,
+h3,
+.brand,
+.profile-name,
+.status,
+.tables .who b,
+.live-games b {
+  font-family: var(--display);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-track);
+}
+
+h1 {
+  font-size: 1.75rem;
+  line-height: 1.2;
+}
+
+h2 {
+  font-size: 1.125rem;
+}
+
+h3 {
+  font-size: 1rem;
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 0.2em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+code,
+pre,
+.mono,
+.num {
+  font-family: var(--mono);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+code {
+  font-size: 0.875rem;
+}
+
+.muted,
+.hint,
+.lead {
+  color: var(--muted);
+}
+
+.hint {
+  font-size: 0.875rem;
+}
+
+.lead {
+  max-width: 60ch;
+}
+
+.error-text {
+  color: var(--danger);
+  font-size: 0.875rem;
+}
+
+/* Frame */
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem 2rem;
+  min-height: 3.25rem;
+  padding: 0.25rem var(--edge);
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  color: var(--text);
+  font-size: 1.1875rem;
+  text-decoration: none;
+}
+
+.mark {
+  display: grid;
+  grid-template: repeat(2, 0.5625rem) / repeat(2, 0.5625rem);
+  overflow: hidden;
+  border-radius: min(var(--radius), 3px);
+}
+
+.mark i {
+  background: var(--border);
+}
+
+.mark i:first-child,
+.mark i:last-child {
+  background: var(--accent);
+}
+
+.top nav {
+  display: flex;
+  align-self: stretch;
+  gap: 1.5rem;
+}
+
+.top nav a {
+  display: inline-flex;
+  align-items: center;
+  border-block: 2px solid transparent;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.top nav a:hover {
+  color: var(--text);
+}
+
+.top nav a[aria-current="page"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.top-end {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.profile-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.875rem 0.25rem 0.375rem;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--button);
+  color: var(--text);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.profile-pill:hover,
+.profile-pill[aria-current="page"] {
+  border-color: var(--accent);
+}
+
+.profile-pill .handle {
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+main:focus {
+  outline: none;
+}
+
+main {
+  flex: 1;
+  width: 100%;
+  padding: var(--pad) var(--edge);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 2rem;
+  min-height: 2.25rem;
+  border-top: 1px solid var(--line);
+  padding: 0.375rem var(--edge);
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.footer-end,
+footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+}
+
+footer a {
+  color: var(--muted);
+}
+
+footer a:hover {
+  color: var(--text);
+}
+
+.network {
+  font-size: 0.75rem;
+  line-height: 1.625;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 21rem);
+  gap: 2.5rem 4rem;
+  align-items: start;
+  padding-block: 1rem 2rem;
+}
+
+.columns > * {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5rem;
+  min-width: 0;
+}
+
+section,
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+section > button,
+section > .button,
+.stack > button,
+.stack > .button,
+.notice > div > button,
+.notice > div > .button {
+  align-self: flex-start;
+}
+
+.row,
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem 1.5rem;
+}
+
+.card {
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+
+/* The wallet's own button takes these from outside. */
+dusk-connect-button {
+  --dconnect-font-sans: var(--ui);
+  --dconnect-font-mono: var(--mono);
+  --dconnect-radius: var(--radius);
+  --dconnect-radius-sm: min(var(--radius), 4px);
+  --dconnect-foreground: var(--text);
+  --dconnect-muted: var(--raised);
+  --dconnect-muted-foreground: var(--muted);
+  --dconnect-button-bg: var(--button);
+  --dconnect-button-border: var(--border);
+  --dconnect-button-hover: var(--raised);
+  --dconnect-border-strong: var(--accent);
+  --dconnect-ok: var(--success);
+  --dconnect-warn: var(--warning);
+  --dconnect-shadow-focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+}
+
+.banners {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.banners:empty {
+  display: none;
+}
+
+/* One line each, where there is room for it. */
+@media (min-width: 60.01rem) {
+  .banners .notice {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding-block: 0.5rem;
+  }
+
+  .banners .tx {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 0.25rem 1.25rem;
+    padding-block: 0.5rem;
+  }
+
+  .banners .tx > p {
+    flex: 1 1 24rem;
+    font-size: 0.9375rem;
+  }
+}
+
+/* Controls */
+
+/* Quick clicks on a control never mark its words, and two quick taps never zoom. */
+button,
+.button,
+summary,
+label,
+.brand,
+nav a {
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.5rem;
+  padding: 0.5rem 1rem;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--radius);
+  background: var(--button);
+  color: var(--text);
+  font: 500 var(--ui-size) var(--ui);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out,
+    transform 80ms ease-out;
+}
+
+button:where(:not(.cell, .quiet, .bare, .skip, [role="tab"])),
+.button {
+  box-shadow: var(--button-shadow);
+}
+
+/* Only where something can hover. On a touch screen it would stay on after the tap. Squares have a mark of their own. */
+@media (hover: hover) {
+  button:where(:not(.cell)):hover:not(:disabled),
+  .button:hover {
+    border-color: var(--accent);
+    background: var(--raised);
+  }
+}
+
+button:where(:not(.cell, [role="tab"])):active:not(:disabled),
+.button:active {
+  transform: scale(0.97);
+}
+
+button.primary,
+.button.primary {
+  background: var(--cta);
+  border-color: var(--cta-edge);
+  box-shadow: var(--cta-shadow);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  button.primary:hover:not(:disabled),
+  .button.primary:hover {
+    border-color: var(--cta-edge);
+    background: var(--gleam);
+  }
+}
+
+.stack > button.wide {
+  align-self: stretch;
+}
+
+button.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+button.quiet {
+  min-height: 1.75rem;
+  padding: 0.125rem 0.5rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.875rem;
+}
+
+button.small,
+.button.small {
+  min-height: 2.25rem;
+  padding: 0.25rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+/* Room for the longest words that may stand there, so nothing moves when they change. */
+.steady {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.icon + .steady {
+  justify-items: start;
+}
+
+.steady > span {
+  white-space: nowrap;
+}
+
+.steady::after {
+  content: attr(data-or);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  white-space: nowrap;
+}
+
+.icon {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+button.icon-button {
+  flex: none;
+  width: 2.5rem;
+  padding: 0;
+  border-color: var(--line);
+}
+
+button.icon-button.bare {
+  border-color: transparent;
+  background: transparent;
+}
+
+/* A bar below it as well, so "on" isn't only a colour. */
+button.toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 -3px 0 var(--accent);
+  color: var(--accent);
+}
+
+button:disabled,
+button.icon-button:disabled {
+  background: transparent;
+  border-color: var(--line);
+  box-shadow: none;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+button.quiet:disabled {
+  border-color: transparent;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+label,
+legend {
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+input:not([type="radio"], [type="checkbox"]),
+select {
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.5rem 0.75rem;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: 400 var(--ui-size) var(--ui);
+}
+
+input.mono:not([type="radio"], [type="checkbox"]) {
+  font-family: var(--mono);
+}
+
+input::placeholder {
+  color: var(--muted);
+}
+
+input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+input[type="radio"],
+input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+legend {
+  padding: 0;
+}
+
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice > div {
+  display: flex;
+  margin-top: 0.375rem;
+}
+
+.choice label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.5rem;
+  border: var(--stroke) solid var(--border);
+  cursor: pointer;
+}
+
+.choice label:first-child {
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+
+.choice label:last-child {
+  border-radius: 0 var(--radius) var(--radius) 0;
+  border-left: 0;
+}
+
+.choice label:has(:checked) {
+  background: var(--raised);
+  color: var(--accent);
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  font-weight: 400;
+}
+
+.check input {
+  margin-top: 0.3rem;
+  flex: none;
+}
+
+/* Tabs */
+
+.tabs {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tab-list {
+  flex: none;
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.375rem 0.375rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+button[role="tab"] {
+  min-height: 2.25rem;
+  padding: 0.25rem 0.875rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: min(var(--radius), 8px) min(var(--radius), 8px) 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+button[role="tab"]:hover {
+  color: var(--text);
+}
+
+button[role="tab"][aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+button[role="tab"]:focus-visible {
+  outline-offset: -2px;
+}
+
+.count {
+  min-width: 1.375rem;
+  padding: 0 0.375rem;
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.375rem;
+}
+
+[aria-selected="true"] > .count {
+  color: var(--accent);
+}
+
+.tab-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+  padding: 0.75rem 1rem;
+  overflow-y: auto;
+}
+
+.tab-panel:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Steps */
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  text-align: center;
+}
+
+/* The way from the step before. */
+.steps li + li::before {
+  content: "";
+  position: absolute;
+  top: 0.75rem;
+  right: calc(50% + 1rem);
+  width: calc(100% - 2rem);
+  height: 2px;
+  background: var(--line);
+}
+
+.steps li.done::before,
+.steps li.active::before {
+  background: var(--success);
+}
+
+.step-mark {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  font-size: 0.75rem;
+}
+
+.step-mark .icon {
+  width: 0.875rem;
+  height: 0.875rem;
+  stroke-width: 3;
+}
+
+.steps .active {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.active .step-mark {
+  border: 2px solid var(--accent);
+  color: var(--accent);
+}
+
+.steps .done {
+  color: var(--text);
+}
+
+.done .step-mark {
+  border-color: var(--success);
+  background: var(--success);
+  color: var(--on-accent);
+}
+
+.progress-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+.progress-line.waits::before {
+  content: "";
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: wait 1.4s ease-in-out infinite;
+}
+
+@keyframes wait {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+/* State */
+
+.badge {
+  display: inline-block;
+  padding: 0.0625rem 0.5rem;
+  border: 1px solid currentcolor;
+  border-radius: min(var(--radius), 5px);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.badge.accent {
+  color: var(--accent);
+}
+.badge.success {
+  color: var(--success);
+}
+.badge.warning {
+  color: var(--warning);
+}
+.badge.danger {
+  color: var(--danger);
+}
+/* A pause concerns everyone, so it is the one filled badge. */
+.badge.paused {
+  border-color: var(--warning);
+  background: var(--warning);
+  color: var(--on-accent);
+  font-family: var(--ui);
+}
+
+.notice,
+.tx {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.tx h2 {
+  font-size: 1rem;
+}
+
+.notice > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.notice ul {
+  padding-left: 1.25rem;
+}
+
+.notice.accent {
+  border-color: var(--accent);
+}
+.notice.success,
+.tx.success {
+  border-color: var(--success);
+}
+.notice.warning,
+.tx.warning {
+  border-color: var(--warning);
+}
+.notice.danger,
+.tx.danger {
+  border-color: var(--danger);
+}
+.tx.accent {
+  border-color: var(--accent);
+}
+
+.tx-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.long {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+}
+
+.facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  min-height: 2.5rem;
+  padding: 0.375rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  text-align: right;
+}
+
+details summary {
+  color: var(--muted);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+details summary:hover {
+  color: var(--text);
+}
+
+.cards,
+.contracts,
+.tables,
+.live-games,
+.moves {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  list-style: none;
+}
+
+.cards,
+.contracts {
+  gap: 1.5rem;
+}
+
+.recover-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.command {
+  width: 100%;
+  min-width: 0;
+}
+
+.command > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.command pre {
+  padding: 0.75rem;
+  background: var(--bg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+th,
+td {
+  padding: 0.5rem 1.25rem 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+thead th {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+tbody th {
+  font-weight: 400;
+}
+
+@media (max-width: 60rem) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Only for screen readers */
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 10;
+  background: var(--surface);
+}
+
+.skip:not(:focus) {
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* What floats. `lib/floating.ts` puts it in the window, beside its button and never over the header or the footer. */
+
+.floating {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 8;
+  max-width: calc(100vw - 1rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  box-shadow: 0 0.5rem 2rem var(--shade);
+  animation: float 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes float {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+/* Board */
+
+/* The frame takes its width from the board, so the two together are as large in every theme. */
+.board-frame {
+  position: relative;
+  padding: var(--frame);
+}
+
+.board,
+.mini-board {
+  overflow: hidden;
+  border-radius: min(var(--radius), 4px);
+}
+
+.board {
+  position: relative;
+  container-type: inline-size;
+  aspect-ratio: 1;
+  display: grid;
+  grid-template-rows: repeat(8, 1fr);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.board [role="row"] {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+}
+
+.board [role="gridcell"] {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
+
+.cell {
+  position: relative;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  cursor: default;
+  transition: none;
+}
+
+.board.live .cell {
+  cursor: pointer;
+}
+
+/* A finger that starts on a piece of one's own drags it. Anywhere else on the board it scrolls the page. */
+.cell.own {
+  touch-action: none;
+}
+
+.light {
+  background-color: var(--square-light);
+}
+
+.dark {
+  background-color: var(--square-dark);
+}
+
+.piece {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.cell .piece {
+  position: absolute;
+  inset: 0;
+}
+
+.cell.lifted .piece {
+  opacity: 0.35;
+}
+
+.piece.arrives {
+  z-index: 2;
+  animation: arrive 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes arrive {
+  from {
+    transform: translate(var(--dx), var(--dy));
+  }
+}
+
+.rank,
+.file {
+  position: absolute;
+  color: var(--ink);
+  font: 500 clamp(0.5rem, 1.9cqw, 0.75rem) / 1 var(--mono);
+  pointer-events: none;
+}
+
+.rank {
+  top: 2px;
+  left: 2px;
+}
+
+.file {
+  right: 2px;
+  bottom: 2px;
+}
+
+/* The marks: a full ring, corner ticks, a dot, a circle and hatching. None of them depends on hue. */
+
+.cell::before,
+.cell::after {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.cell.selected::before {
+  content: "";
+  inset: 0;
+  border: 4px solid var(--ink);
+}
+
+.cell.move::before {
+  content: "";
+  inset: 36%;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.cell.capture::before {
+  content: "";
+  inset: 3%;
+  border: 4px solid var(--ink);
+  border-radius: 50%;
+}
+
+.cell.last::after {
+  --tick: linear-gradient(var(--ink) 0 0);
+  content: "";
+  inset: 0;
+  background:
+    var(--tick) 0 0 / 28% 4px,
+    var(--tick) 0 0 / 4px 28%,
+    var(--tick) 100% 0 / 28% 4px,
+    var(--tick) 100% 0 / 4px 28%,
+    var(--tick) 0 100% / 28% 4px,
+    var(--tick) 0 100% / 4px 28%,
+    var(--tick) 100% 100% / 28% 4px,
+    var(--tick) 100% 100% / 4px 28%;
+  background-repeat: no-repeat;
+}
+
+.cell.check {
+  background-image: repeating-linear-gradient(45deg, var(--ink) 0 2px, transparent 2px 9px);
+}
+
+/* Dark outside and light inside, so it shows on every square and next to every mark. */
+.cell:focus-visible {
+  z-index: 1;
+  outline: 3px solid var(--ink);
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 6px var(--text);
+}
+
+@media (hover: hover) {
+  .board.live .cell:hover {
+    box-shadow: inset 0 0 0 2px var(--ink);
+  }
+
+  .board.live .cell:focus-visible:hover {
+    box-shadow: inset 0 0 0 6px var(--text);
+  }
+}
+
+.ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  width: 14%;
+  aspect-ratio: 1;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.promotion-layer {
+  position: absolute;
+  inset: var(--frame);
+  z-index: 4;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+
+.promotion {
+  position: absolute;
+  left: calc(var(--column) * 12.5%);
+  width: 50%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: var(--square-light);
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+  animation: float 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.promotion.at-top {
+  top: 0;
+}
+
+.promotion.at-bottom {
+  bottom: 0;
+}
+
+.promotion button {
+  aspect-ratio: 1;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* The square keeps its light colour, or a black piece would vanish into it. */
+.promotion button:hover:not(:disabled) {
+  background: transparent;
+}
+
+.promotion button:hover,
+.promotion button:focus-visible {
+  outline: 4px solid var(--ink);
+  outline-offset: -4px;
+}
+
+/* 12 px to a square, the smallest at which the pieces of every set can still be told apart. */
+.mini-board {
+  flex: none;
+  width: 6rem;
+  aspect-ratio: 1;
+  display: grid;
+  grid-template: repeat(8, 1fr) / repeat(8, 1fr);
+}
+
+.mini-board span {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.move-input {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.move-input > div {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.move-input input.mono:not([type="radio"], [type="checkbox"]) {
+  flex: 1;
+  width: 0;
+}
+
+.practice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.practice-bar,
+.practice-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.practice-bar .move-input {
+  flex: 1;
+  min-width: 0;
+  margin-left: 0.375rem;
+}
+
+.practice-actions {
+  justify-content: space-between;
+}
+
+.divider {
+  width: 1px;
+  height: 1.5rem;
+  background: var(--line);
+}
+
+.practice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.practice-head h1 {
+  font-size: 1.375rem;
+}
+
+/* One board on two pages, so the browser can grow the one into the other. */
+.practice .board-frame,
+.practice-page .board-frame {
+  view-transition-name: practice-board;
+}
+
+::view-transition-group(practice-board) {
+  animation-duration: 300ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* White, Black, or drawn at random */
+
+.side {
+  flex: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 1px solid var(--muted);
+}
+
+.side.white {
+  background: var(--text);
+}
+
+.side.black {
+  background: var(--bg);
+}
+
+.side.random {
+  background: linear-gradient(135deg, var(--text) 50%, var(--bg) 50%);
+}
+
+/* A portrait, or initials on the same disc. */
+
+.avatar {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+  color: var(--text);
+  font: 600 0.625rem/1 var(--ui);
+  object-fit: cover;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.avatar.md {
+  width: 2rem;
+  height: 2rem;
+  font-size: 0.8125rem;
+}
+
+.avatar.lg {
+  width: 4rem;
+  height: 4rem;
+  font-size: 1.375rem;
+}
+
+.named {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: bottom;
+}
+
+.named > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The question beside "Reset game" */
+
+.reset-question {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: max-content;
+  padding: 0.75rem 1rem;
+  font-weight: 500;
+}
+
+/* Lobby */
+
+.lobby {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 39rem);
+  gap: 1rem 1.5rem;
+  align-items: start;
+}
+
+.lobby-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+/* What lies behind it is a layer of its own, because a filter here would take the question before a reset with it. */
+.lobby-board {
+  position: relative;
+  padding: var(--panel);
+}
+
+.lobby-board::before,
+.hero-art {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.lobby-tabs .tab-panel {
+  padding-block: 0.25rem 0.75rem;
+}
+
+.lobby-tabs .empty {
+  margin: auto;
+  padding: 1.5rem 0;
+  text-align: center;
+}
+
+.hero {
+  position: relative;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1.25rem;
+  min-height: clamp(13rem, 37dvh, 21rem);
+  padding-block: 0.5rem;
+}
+
+.hero > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.hero h1 {
+  font-size: var(--hero-size);
+  line-height: 1.02;
+}
+
+.hero h1 > span {
+  display: block;
+}
+
+.hero .lead {
+  max-width: 25rem;
+  font-size: 1.0625rem;
+  text-wrap: pretty;
+}
+
+/* With a table of your own open, the table is what matters. */
+.hero.compact {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 0;
+}
+
+.hero.compact h1 {
+  font-size: 1.75rem;
+}
+
+.hero.compact h1 > span {
+  display: inline;
+}
+
+.play-now {
+  min-height: 3rem;
+  padding: 0.625rem 2.25rem;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.hero.compact .play-now {
+  min-height: 2.5rem;
+  padding: 0.5rem 1.25rem;
+  font-size: 0.9375rem;
+}
+
+.create-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: min(35rem, calc(100vw - 2 * var(--gutter)));
+  padding: 0.875rem 1.125rem 1.125rem;
+}
+
+.create-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: -0.25rem;
+}
+
+.create {
+  gap: 0.875rem;
+}
+
+.create .choice label {
+  position: relative;
+}
+
+/* The label takes the click, so the hidden control mustn't lie on top of its words. */
+.create .choice input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.create .choice label:has(:checked),
+.create .times label:has(:checked) {
+  background: var(--bg);
+}
+
+/* The same bar as below the chosen time. */
+.create .choice label:has(:checked) {
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+.create .choice label:has(:focus-visible) {
+  z-index: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.create .pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.875rem 1.25rem;
+}
+
+.create .pair > * {
+  flex: 1 1 12rem;
+}
+
+.create .pair > .entry {
+  flex: 1.5 1 17rem;
+}
+
+/* The last part of the row of amounts, for any other one. */
+.entry .amount {
+  flex: 3 1 6rem;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-right: 0.625rem;
+  border: var(--stroke) solid var(--border);
+  border-left: 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.entry .amount input:not([type="radio"], [type="checkbox"]) {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 0 0.375rem 0 0.625rem;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+}
+
+.entry .amount.chosen {
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+.entry .amount.chosen input:not([type="radio"], [type="checkbox"]) {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.entry .amount:has([aria-invalid="true"]) {
+  box-shadow: inset 0 0 0 1px var(--danger);
+}
+
+.entry .amount:has(:focus-visible) {
+  z-index: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* One row, so the notice at the bottom of the page stays in view. */
+.create .gate {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.create .gate p {
+  font-size: 0.875rem;
+}
+
+.choice label {
+  padding: 0.5rem 0.625rem;
+  text-align: center;
+}
+
+.choice label:not(:first-child, :last-child) {
+  border-left: 0;
+}
+
+.times > div {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.375rem;
+}
+
+.times label {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.375rem 0.25rem 0.5rem;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.times input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.times .num {
+  font-size: clamp(1.125rem, 0.875rem + 1vw, 1.5rem);
+}
+
+.times small {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.times label:has(:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+.times label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.my-table {
+  gap: 0.625rem;
+  padding: 1rem 1.125rem;
+  border: var(--stroke) solid var(--accent);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.my-table .title {
+  justify-content: space-between;
+}
+
+.share {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.share button {
+  flex: none;
+}
+
+.my-table input.mono:not([type="radio"], [type="checkbox"]) {
+  background: var(--bg);
+}
+
+.tables li,
+.live-games li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.tables li {
+  min-height: 4rem;
+}
+
+.tables li:last-child,
+.live-games li:last-child {
+  border-bottom: 0;
+}
+
+/* The button, and below it how long it is there. */
+.seat {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 0.1875rem;
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.seat button {
+  min-width: min(8.75rem, 100%);
+  max-width: 100%;
+  min-height: 2.25rem;
+}
+
+.seat .left {
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+/* The portrait stands beside both lines of its row. */
+.tables .who {
+  position: relative;
+  padding-left: 3.375rem;
+}
+
+.tables .who .avatar {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 2.625rem;
+  height: 2.625rem;
+  font-size: 0.9375rem;
+  transform: translateY(-50%);
+}
+
+/* What it costs is never cut short. Where the row has no room for that, it goes on below the name. */
+.tables .for-dusk {
+  flex-wrap: wrap;
+}
+
+.tables .for-dusk .who {
+  flex-basis: 9rem;
+}
+
+.who-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem 0.625rem;
+}
+
+.who-head .badge {
+  white-space: normal;
+}
+
+/* What a $DUSK table asks for first gets a line of its own below the table, or the name would be squeezed away. */
+.tables li:has(> .gate) {
+  flex-wrap: wrap;
+}
+
+.tables .gate {
+  flex: 1 0 100%;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem 1rem;
+  padding-bottom: 0.25rem;
+  font-size: 0.875rem;
+}
+
+.time {
+  font-size: 1.375rem;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+
+.tables .time {
+  width: 3.75rem;
+}
+
+.tables .who {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.moves b {
+  font-weight: 600;
+}
+
+.who > .muted,
+.left {
+  font-size: 0.8125rem;
+}
+
+.left {
+  white-space: nowrap;
+}
+
+.stale .tables {
+  opacity: 0.55;
+}
+
+.reconnecting {
+  color: var(--warning);
+}
+
+.empty {
+  max-width: 52ch;
+  color: var(--muted);
+}
+
+.live-games li > div:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+
+.live-games .muted {
+  font-size: 0.875rem;
+}
+
+.live-games .named {
+  vertical-align: middle;
+}
+
+/* A page with one thing on it */
+
+.narrow {
+  max-width: 34rem;
+  gap: 1.25rem;
+  padding-block: 1rem 2rem;
+}
+
+.narrow > a:not(.button) {
+  align-self: flex-start;
+}
+
+.terms {
+  border-top: 1px solid var(--line);
+}
+
+.terms > div {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 3.25rem;
+  padding-block: 0.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.terms dt {
+  flex: none;
+  width: 4.5rem;
+  color: var(--muted);
+}
+
+.terms dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.625rem;
+}
+
+.entry-terms b {
+  color: var(--accent);
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+/* An entry can be any amount, so the longest ones take a second line. */
+.narrow .play-now {
+  max-width: 100%;
+}
+
+.narrow .play-now .steady > span,
+.narrow .play-now .steady::after {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Game */
+
+.game {
+  display: grid;
+  grid-template-columns: minmax(0, var(--board)) minmax(0, 26rem);
+  justify-content: center;
+  gap: 1rem 2.5rem;
+  align-items: start;
+}
+
+.game-board,
+.game-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.game-side {
+  gap: 0.75rem;
+}
+
+/* Beside the board, the panel is exactly as tall as the board with its two bars, and what is long scrolls inside. */
+@media (min-width: 60.01rem) {
+  .game-side {
+    height: calc(var(--board) + 2 * var(--bar));
+  }
+
+  .game-side:not(.practice-page > *) {
+    margin: -0.25rem;
+    padding: 0.25rem;
+    height: calc(var(--board) + 2 * var(--bar) + 0.5rem);
+    overflow-y: auto;
+  }
+
+  .game-side > .moves,
+  .game-side > .tabs {
+    flex: 1 1 0;
+    min-height: 6rem;
+    max-height: none;
+  }
+
+  .game-side > * {
+    flex-shrink: 0;
+  }
+
+  .lobby {
+    /* The rest of the window, so the tables scroll inside their card and not the page. */
+    height: calc(100dvh - 5.5rem - 2 * var(--pad) - 2px - var(--banners));
+    min-height: 30rem;
+    /* The practice board gives way when there is little room. */
+    grid-template-columns: minmax(0, 1fr) minmax(0, clamp(18rem, calc(100dvh - 16.25rem - var(--banners)), 39rem));
+  }
+
+  .lobby-main {
+    height: 100%;
+  }
+
+  .lobby-tabs {
+    flex: 1 1 0;
+    min-height: 10rem;
+  }
+}
+
+.game-side > .button {
+  align-self: flex-start;
+}
+
+/* Above the shadow that the board's frame throws. */
+.player,
+.practice-bar,
+.game-side {
+  position: relative;
+  z-index: 1;
+}
+
+.player {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  height: var(--bar);
+}
+
+.player.winner {
+  border-inline: 3px solid var(--success);
+  padding-inline: 0.5rem;
+  background: var(--success-wash);
+}
+
+.crown {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--success);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.player-text {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.player .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.first-move {
+  color: var(--accent);
+  font-size: 0.875rem;
+}
+
+.first-move .num {
+  display: inline-block;
+  min-width: 4ch;
+  text-align: right;
+}
+
+/* As wide as "0:09.9", so the last ten seconds don't push the name aside. */
+.clock {
+  min-width: calc(6ch + 1rem + 2px);
+  padding: 0 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: min(var(--radius), 8px);
+  color: var(--muted);
+  font-size: 1.375rem;
+  font-weight: 500;
+  line-height: 1.95rem;
+  text-align: right;
+}
+
+.turn .clock {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.clock.running {
+  border-color: var(--accent);
+}
+
+/* Bold and a thicker frame as well, so a low clock isn't only a colour. */
+.clock.low {
+  border-color: var(--danger);
+  box-shadow: inset 0 0 0 1px var(--danger);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.status {
+  font-size: 1.25rem;
+  line-height: 1.25;
+}
+
+/* The result: a mark, what happened, and what it did to the money. */
+.outcome {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.125rem 0.875rem;
+  padding: 0.875rem 1rem;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.outcome-mark {
+  grid-row: 1 / span 2;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--muted);
+}
+
+.outcome-mark .icon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.outcome .status {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.outcome .status strong {
+  display: block;
+  font-weight: inherit;
+}
+
+.outcome .status span {
+  display: block;
+  font-family: var(--ui);
+  letter-spacing: 0;
+  margin-top: 0.125rem;
+  line-height: 1.3;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  font-weight: 400;
+}
+
+.pill {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  font-size: 1.125rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.outcome.even .pill {
+  font-size: 0.9375rem;
+}
+
+.outcome-note {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.outcome.won {
+  border-color: var(--success);
+  background: var(--success-wash);
+}
+
+.won .outcome-mark,
+.won .pill {
+  border-color: var(--success);
+  background: var(--success);
+  color: var(--on-accent);
+}
+
+.outcome.lost {
+  border-color: var(--danger);
+  background: var(--danger-wash);
+}
+
+.lost .outcome-mark {
+  color: var(--danger);
+}
+
+.lost .pill {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.moves {
+  margin: 0;
+  max-height: 15rem;
+  overflow-y: auto;
+  padding: 0.375rem 0.875rem;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.moves li {
+  display: grid;
+  grid-template-columns: 2.5rem 1fr 1fr;
+  align-items: baseline;
+  padding: 0.1875rem 0;
+  font-size: 0.9375rem;
+}
+
+.moves .number,
+.spent {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.offer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+}
+
+.controls .hint:empty,
+.move-input .error-text:empty {
+  display: none;
+}
+
+.controls {
+  gap: 0.5rem;
+}
+
+.ready {
+  gap: 0.75rem;
+  padding: 1.25rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.countdown {
+  font-size: 3rem;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.staked {
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.staked.live {
+  gap: 0.375rem;
+  padding-block: 0.625rem;
+}
+
+.staked .title {
+  justify-content: space-between;
+}
+
+.staked .title h2 {
+  font-size: 1.0625rem;
+}
+
+.staked a.hint {
+  align-self: center;
+}
+
+.fallback .stack {
+  gap: 0.5rem;
+  padding-top: 0.625rem;
+}
+
+.after > :first-child {
+  flex: 1;
+}
+
+/* What is left to do after a game, in one row. The proof floats beside it, so nothing on the page moves. */
+.utility {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.utility > .notice {
+  flex: 1 0 100%;
+}
+
+.utility > button {
+  align-self: center;
+}
+
+.verified {
+  margin-left: auto;
+}
+
+.verified summary {
+  transition: background-color 120ms ease-out;
+}
+
+@media (hover: hover) {
+  .verified summary:hover {
+    background: var(--raised);
+  }
+}
+
+.verified summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.875rem;
+  border: 1px solid currentcolor;
+  border-radius: var(--radius-pill);
+  font-weight: 500;
+  list-style: none;
+}
+
+.verified summary::-webkit-details-marker {
+  display: none;
+}
+
+.verified.success summary {
+  color: var(--success);
+}
+.verified.warning summary {
+  color: var(--warning);
+}
+.verified.danger summary {
+  color: var(--danger);
+}
+
+/* Closed, it takes no room, not even beyond the edge of the page. */
+.verified:not([open]) > .verified-body {
+  display: none;
+}
+
+.verified-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.625rem;
+  width: min(26rem, calc(100vw - 2 * var(--gutter)));
+  padding: 0.875rem 1rem;
+  font-size: 0.875rem;
+}
+
+.verified .facts {
+  align-self: stretch;
+}
+
+.facts > div:last-child {
+  border-bottom: 0;
+}
+
+.proof {
+  line-height: 1.7;
+}
+
+/* Practice */
+
+.practice-head .button {
+  gap: 0.5rem;
+}
+
+.practice-page .tab-panel:has(.practice-moves) {
+  overflow: hidden;
+  padding: 0.25rem 0 0;
+}
+
+.practice-name {
+  font-weight: 500;
+}
+
+.captured {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  min-width: 0;
+}
+
+/* On a light square's colour, or the black pieces would vanish into the page. */
+.captured-pieces {
+  display: flex;
+  padding: 0.125rem 0.25rem;
+  border-radius: min(var(--radius), 3px);
+  background: var(--square-light);
+}
+
+/* 20 px, so the Pixel ’96 pieces, which are 20 wide, keep every one of their columns. */
+.captured-pieces > span {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.captured-pieces > .same {
+  margin-left: -0.5rem;
+}
+
+.ahead {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.practice-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.practice-status.over {
+  padding: 0.625rem 0.875rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.practice-moves {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.practice-moves .ply {
+  justify-self: start;
+  min-height: 1.75rem;
+  padding: 0.125rem 0.5rem;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  font-weight: 600;
+}
+
+/* Filled and underlined, so the move on the board isn't marked by a colour alone. */
+.practice-moves .ply[aria-current] {
+  border-color: var(--accent);
+  background: var(--surface);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.practice-moves .ply:focus-visible {
+  outline-offset: -2px;
+}
+
+.presets {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.presets select {
+  flex: 1;
+}
+
+.practice-page .command pre {
+  max-height: 9rem;
+  overflow-y: auto;
+  border-radius: var(--radius);
+  font-size: 0.875rem;
+}
+
+.practice-page.enters .game-board {
+  animation: grow 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.practice-page.enters .game-side {
+  animation: rise 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes grow {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+}
+
+/* Profile */
+
+.profile-page {
+  display: grid;
+  grid-template-columns: minmax(0, 27rem) minmax(0, 46.5rem);
+  align-content: start;
+  justify-content: center;
+  gap: 1.25rem;
+  align-items: stretch;
+}
+
+.profile,
+.looks {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+}
+
+.profile h1 {
+  font-size: 1.375rem;
+}
+
+.profile-preview {
+  flex-direction: row;
+  align-items: center;
+  gap: 1rem;
+}
+
+.profile-preview > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.profile-name {
+  font-size: 1.25rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.name-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.dice {
+  display: grid;
+}
+
+.dice.rolls {
+  animation: roll 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes roll {
+  from {
+    transform: rotate(-180deg) scale(0.8);
+  }
+}
+
+.avatars > div,
+.pick > div {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.avatars > div {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.avatars label {
+  font-size: 0.8125rem;
+}
+
+.avatars label,
+.pick label {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.625rem 0.25rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+}
+
+.avatars label:hover,
+.pick label:hover {
+  border-color: var(--accent);
+}
+
+.avatars input,
+.pick input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.avatars .avatar.lg {
+  width: 3rem;
+  height: 3rem;
+  font-size: 1.125rem;
+}
+
+/* A tick as well as the frame, so the choice isn't only a colour. */
+.avatars label:has(:checked),
+.pick label:has(:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--raised);
+}
+
+.avatars label:has(:checked)::after,
+.pick label:has(:checked)::after {
+  content: "✓" / "";
+  position: absolute;
+  top: 0.375rem;
+  right: 0.375rem;
+  display: grid;
+  place-items: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 600 0.75rem/1 var(--plex);
+}
+
+.avatars label:has(:focus-visible),
+.pick label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.profile-save {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: auto;
+}
+
+.saved {
+  color: var(--success);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.looks-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+
+.looks-head > .hint {
+  margin-left: auto;
+}
+
+/* What the chosen theme is about, at the far end of the line with the name of the group, which stands above the box. */
+.pick {
+  position: relative;
+}
+
+.pick > .hint {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  font-size: 0.8125rem;
+}
+
+.pick > div {
+  margin-top: 0.375rem;
+}
+
+.looks .pick label {
+  justify-content: space-between;
+  gap: 0.3125rem;
+  padding: 0.375rem 0.25rem;
+  font-size: 0.75rem;
+}
+
+/* Half outside, so it never covers the picture it speaks of. */
+.looks .pick label:has(:checked)::after {
+  top: -0.4375rem;
+  right: -0.4375rem;
+}
+
+.looks .pick label > span:last-child {
+  display: grid;
+  flex: 1;
+  place-items: center;
+}
+
+.themes > div {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+@media (min-width: 60.01rem) and (min-height: 50rem) {
+  .profile,
+  .looks {
+    gap: 1.25rem;
+    padding: 1.25rem 1.375rem;
+  }
+
+  .looks .theme-swatch {
+    height: 3.75rem;
+  }
+
+  .looks > .looks-board {
+    grid-template-columns: minmax(0, 17rem) minmax(0, 1fr);
+  }
+
+  .looks .swatch {
+    grid-template: repeat(2, 1.75rem) / repeat(2, 1.75rem);
+  }
+
+  .boards > div {
+    gap: 0.75rem 0.5rem;
+  }
+}
+
+/* A small page in the theme's own colours and type, whatever the page around it looks like. */
+.theme-swatch {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0.25rem;
+  width: calc(100% - 0.25rem);
+  height: 2.75rem;
+  padding: 0.3125rem 0.4375rem;
+  border: 0.3125rem solid var(--bg);
+  border-radius: min(var(--radius-lg), 8px);
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.theme-swatch b {
+  font: var(--display-weight) 1.0625rem/1 var(--display);
+}
+
+.theme-swatch i {
+  width: 1rem;
+  height: 1rem;
+  border-radius: min(var(--radius-pill), 0.5rem);
+  background: var(--accent);
+}
+
+.looks-board {
+  display: grid;
+  grid-template-columns: minmax(0, 13.25rem) minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
+.looks .mini-board {
+  width: 100%;
+}
+
+.boards > div {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.sets > div {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.swatch {
+  display: grid;
+  grid-template: repeat(2, 1.25rem) / repeat(2, 1.25rem);
+  overflow: hidden;
+  border-radius: min(var(--radius), 4px);
+}
+
+.pair-of-pieces {
+  display: grid;
+  grid-template-columns: repeat(2, 2.5rem);
+  overflow: hidden;
+  border-radius: min(var(--radius), 4px);
+}
+
+.pair-of-pieces i {
+  aspect-ratio: 1;
+}
+
+/* Licences */
+
+.prose {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5rem;
+  max-width: 56rem;
+  padding-block: 1rem 2rem;
+}
+
+.prose p {
+  max-width: 68ch;
+}
+
+.licence {
+  margin-top: 1rem;
+  padding: 1rem;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+}
+
+td.wide {
+  min-width: 14rem;
+  white-space: normal;
+}
+
+/*
+ * What makes each theme more than its colours. The pictures are in `src/art`, and only the chosen theme's are fetched.
+ * Nothing here takes room or changes the size of anything, and nothing around a floating box may filter, clip or move it.
+ */
+
+/* Arcade ’96: a dusk drawn in pixels, hard edges and hard shadows. */
+
+:root[data-theme="arcade"] body::before {
+  background:
+    radial-gradient(color-mix(in srgb, var(--border) 24%, transparent) 1px, transparent 1.2px) 0 0 / 12px 12px,
+    repeating-linear-gradient(transparent 0 2px, color-mix(in srgb, var(--shade) 26%, transparent) 2px 4px),
+    radial-gradient(56rem 32rem at 22% 26%, color-mix(in srgb, var(--glow) 42%, transparent), transparent 72%);
+}
+
+/* A step of one art pixel at every corner, where the browser can cut one. */
+@supports (corner-shape: notch) {
+  :root[data-theme="arcade"] {
+    --radius: 3px;
+    --radius-lg: 5px;
+    --radius-pill: 3px;
+  }
+
+  :root[data-theme="arcade"] :is(.card, .floating, .hero-art, .lobby-board, .board-frame, .notice, .tx, .my-table, .staked, .ready, .outcome, .moves, .tables li, button, .button, .profile-pill, .top nav a, .pick label, .avatars label, .times label, .choice label, input, select, .clock, .badge, .count, .verified summary),
+  :root[data-theme="arcade"] .lobby-board::before {
+    corner-shape: notch;
+  }
+}
+
+:root[data-theme="arcade"] .top {
+  border-bottom: 2px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 70%, var(--bg));
+  box-shadow: 0 4px 0 var(--shade);
+}
+
+:root[data-theme="arcade"] .brand {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+:root[data-theme="arcade"] .mark {
+  box-shadow: 3px 3px 0 var(--shade);
+}
+
+:root[data-theme="arcade"] .top nav {
+  gap: 0.375rem;
+}
+
+:root[data-theme="arcade"] .top nav a {
+  gap: 0.5rem;
+  align-self: center;
+  min-height: 2.25rem;
+  padding-inline: 0.75rem;
+  border: 2px solid transparent;
+  border-radius: var(--radius);
+  font: 600 0.9375rem/1 var(--display);
+  letter-spacing: 0.02em;
+}
+
+:root[data-theme="arcade"] .top nav a[aria-current="page"] {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--bg));
+  background: var(--success-wash);
+  color: var(--accent);
+}
+
+/* The arrow that points at what is chosen in a menu. */
+:root[data-theme="arcade"] .top nav a[aria-current="page"]::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.625rem;
+  background: currentcolor;
+  clip-path: polygon(0 0, 25% 0, 25% 20%, 50% 20%, 50% 40%, 100% 40%, 100% 60%, 50% 60%, 50% 80%, 25% 80%, 25% 100%, 0 100%);
+}
+
+:root[data-theme="arcade"] :is(h2, .status) {
+  font-size: 1.125rem;
+}
+
+:root[data-theme="arcade"] .hero:not(.compact) {
+  padding: 1.25rem 1.75rem;
+}
+
+:root[data-theme="arcade"] .hero-art {
+  border: 2px solid color-mix(in srgb, var(--glow) 60%, var(--border));
+  border-radius: var(--radius-lg);
+  background: var(--bg) url("./art/arcade-dusk.svg") right bottom -36px / 900px 336px no-repeat;
+  box-shadow: var(--card-shadow);
+  image-rendering: pixelated;
+}
+
+/* The whole picture where there is height for it. Lower windows lose some of the floor and not the moon. */
+@media (min-height: 50rem) {
+  :root[data-theme="arcade"] .hero-art {
+    background-position: right bottom;
+  }
+
+  :root[data-theme="arcade"] .hero:not(.compact) .moon {
+    margin-bottom: 36px;
+  }
+}
+
+:root[data-theme="arcade"] .hero h1 {
+  font-weight: 700;
+  line-height: 1.06;
+  letter-spacing: 0.01em;
+  filter: drop-shadow(3px 3px 0 var(--shade));
+}
+
+:root[data-theme="arcade"] .hero h1 {
+  background: linear-gradient(var(--text) 46%, color-mix(in srgb, var(--border) 45%, var(--text)) 46% 60%, color-mix(in srgb, var(--border) 80%, var(--text)) 60%) 0 0 / 100% 1.08em;
+  background-clip: text;
+  color: transparent;
+}
+
+:root[data-theme="arcade"] .hero h1 > span {
+  background: linear-gradient(color-mix(in srgb, var(--highlight) 35%, var(--text)) 42%, var(--highlight) 42% 60%, color-mix(in srgb, var(--highlight) 45%, var(--danger)) 60%);
+  background-clip: text;
+}
+
+:root[data-theme="arcade"] .hero .lead {
+  max-width: 24rem;
+  color: var(--text);
+  font-size: 0.9375rem;
+}
+
+:root[data-theme="arcade"] .profile-page .hint,
+:root[data-theme="arcade"] .avatars label {
+  font-size: 0.75rem;
+}
+
+:root[data-theme="arcade"] .play-now {
+  font: 700 1.125rem/1 var(--display);
+  letter-spacing: 0.02em;
+}
+
+:root[data-theme="arcade"] .lobby-board::before {
+  border: 2px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+
+:root[data-theme="arcade"] .board-frame {
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow:
+    inset 0 0 0 2px var(--line),
+    inset 0 0 0 4px var(--shade);
+}
+
+:root[data-theme="arcade"] button[role="tab"] {
+  font: 600 0.9375rem/1 var(--display);
+}
+
+:root[data-theme="arcade"] [aria-selected="true"] > .count {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+:root[data-theme="arcade"] .icon-button:not(:disabled) .icon {
+  color: var(--accent);
+}
+
+:root[data-theme="arcade"] .icon {
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+:root[data-theme="arcade"] :is(.avatar, .step-mark, .outcome-mark) {
+  border-radius: 0;
+}
+
+:root[data-theme="arcade"] .avatar {
+  box-shadow: 0 0 0 2px var(--border);
+}
+
+:root[data-theme="arcade"] .tables {
+  gap: 0.5rem;
+  padding-block: 0.375rem 0.25rem;
+}
+
+:root[data-theme="arcade"] .tables li {
+  padding-inline: 0.75rem;
+  border: 2px solid color-mix(in srgb, var(--line) 60%, var(--surface));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--raised) 45%, var(--surface));
+}
+
+:root[data-theme="arcade"] .tables :is(.time, .badge.accent) {
+  color: var(--highlight);
+}
+
+/* One row is always the chosen one, as in a menu: the first, until the pointer or the focus is on another. */
+:root[data-theme="arcade"] .tables .primary:not(:disabled) {
+  border-color: var(--border);
+  background: linear-gradient(color-mix(in srgb, var(--border) 60%, var(--raised)) 0 2px, color-mix(in srgb, var(--border) 24%, var(--raised)) 2px);
+  box-shadow: var(--button-shadow);
+  color: var(--text);
+}
+
+:root[data-theme="arcade"] .tables:not(:hover, :focus-within) li:first-child,
+:root[data-theme="arcade"] .tables li:is(:hover, :focus-within) {
+  border-color: var(--accent);
+  background: var(--success-wash);
+}
+
+:root[data-theme="arcade"] .tables:not(:hover, :focus-within) li:first-child .primary:not(:disabled),
+:root[data-theme="arcade"] .tables li:is(:hover, :focus-within) .primary:not(:disabled) {
+  border-color: var(--cta-edge);
+  background: var(--cta);
+  color: var(--on-accent);
+}
+
+:root[data-theme="arcade"] footer {
+  background: color-mix(in srgb, var(--surface) 40%, var(--bg));
+  font-family: var(--plex);
+}
+
+/* Classic: warm charcoal, flat cards and the green button with its lip. */
+
+:root[data-theme="classic"] .top {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--shade) 55%, var(--bg));
+}
+
+:root[data-theme="classic"] .top nav a {
+  font-weight: 600;
+}
+
+:root[data-theme="classic"] .mark i {
+  background: var(--text);
+}
+
+:root[data-theme="classic"] .mark i:is(:first-child, :last-child) {
+  background: var(--accent);
+}
+
+:root[data-theme="classic"] footer {
+  border-color: transparent;
+}
+
+:root[data-theme="classic"] .card {
+  border-color: transparent;
+}
+
+/* A corner of a very large board, fading into the room. */
+:root[data-theme="classic"] .hero-art {
+  background: conic-gradient(var(--accent) 25%, var(--glow) 0 50%, var(--accent) 0 75%, var(--glow) 0) right 0 top 0 / 9rem 9rem;
+  border-radius: var(--radius-lg);
+  mask: linear-gradient(100deg, transparent 52%, var(--shade));
+  opacity: 0.2;
+}
+
+:root[data-theme="classic"] .play-now {
+  min-height: 3.5rem;
+  padding-inline: 3rem;
+  border-radius: 10px;
+  box-shadow:
+    inset 0 -4px 0 var(--lip),
+    0 2px 0 color-mix(in srgb, var(--shade) 40%, transparent);
+  font-size: 1.375rem;
+  font-weight: 700;
+}
+
+:root[data-theme="classic"] .lobby-board::before {
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+
+:root[data-theme="classic"] .tab-list {
+  border-radius: 7px 7px 0 0;
+  background: color-mix(in srgb, var(--shade) 34%, var(--surface));
+}
+
+:root[data-theme="classic"] button[role="tab"] {
+  font-weight: 600;
+}
+
+:root[data-theme="classic"] .tables li {
+  margin-inline: -1rem;
+  padding-inline: 1rem;
+  border-bottom: 0;
+}
+
+:root[data-theme="classic"] .tables li:nth-child(even),
+:root[data-theme="classic"] .tables li:hover {
+  background: color-mix(in srgb, var(--raised) 62%, transparent);
+}
+
+:root[data-theme="classic"] .tables .avatar {
+  border-radius: 5px;
+}
+
+/* Obsidian: smoked glass over broken stone, and one green light. */
+
+:root[data-theme="obsidian"] body::before {
+  background: var(--bg) url("./art/obsidian-facets.svg") center / cover no-repeat;
+}
+
+:root[data-theme="obsidian"] :is(.top, footer) {
+  border-color: color-mix(in srgb, var(--text) 9%, transparent);
+  background: color-mix(in srgb, var(--bg) 58%, transparent);
+}
+
+:root[data-theme="obsidian"] .mark i:is(:first-child, :last-child) {
+  background: var(--text);
+}
+
+:root[data-theme="obsidian"] .top nav {
+  align-self: center;
+  gap: 0.125rem;
+  padding: 0.1875rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+:root[data-theme="obsidian"] .top nav a {
+  min-height: 2rem;
+  padding-inline: 1.125rem;
+  border: 0;
+  border-radius: 999px;
+}
+
+:root[data-theme="obsidian"] .top nav a[aria-current="page"] {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 28%, transparent);
+}
+
+:root[data-theme="obsidian"] :is(.card, .floating) {
+  border-color: color-mix(in srgb, var(--text) 13%, transparent);
+}
+
+:root[data-theme="obsidian"] .card {
+  background: var(--light), var(--card);
+  backdrop-filter: blur(16px) saturate(1.3);
+}
+
+:root[data-theme="obsidian"] .lobby-board::before {
+  border: 1px solid color-mix(in srgb, var(--text) 13%, transparent);
+  border-radius: 26px;
+  background: var(--light), var(--card);
+  box-shadow: var(--card-shadow);
+  backdrop-filter: blur(16px) saturate(1.3);
+}
+
+/* Takes the edges of the stone away from behind the words. */
+:root[data-theme="obsidian"] .hero-art {
+  inset: -2rem 35% -1rem -4rem;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--bg) 78%, transparent) 45%, transparent);
+}
+
+:root[data-theme="obsidian"] .hero h1 {
+  background: linear-gradient(var(--text) 20%, color-mix(in srgb, var(--muted) 70%, var(--text)));
+  background-clip: text;
+  color: transparent;
+}
+
+:root[data-theme="obsidian"] :is(button, .button):where(:not(.cell, [role="tab"], .promotion *)) {
+  border-radius: 999px;
+}
+
+:root[data-theme="obsidian"] :is(button, .button):where(:not(.primary, .quiet, .bare, .cell, .toggle, .danger, [role="tab"], .promotion *)) {
+  border-color: color-mix(in srgb, var(--text) 26%, transparent);
+}
+
+:root[data-theme="obsidian"] .board {
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent),
+    0 18px 44px color-mix(in srgb, var(--shade) 50%, transparent);
+}
+
+:root[data-theme="obsidian"] .tab-list {
+  align-self: flex-start;
+  margin: 0.75rem 0.75rem 0.25rem;
+  padding: 0.1875rem;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--shade) 42%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+:root[data-theme="obsidian"] button[role="tab"] {
+  border: 0;
+  border-radius: 999px;
+}
+
+:root[data-theme="obsidian"] button[role="tab"][aria-selected="true"] {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 25%, transparent);
+}
+
+:root[data-theme="obsidian"] :is(.tables, .live-games) li {
+  border-color: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+:root[data-theme="obsidian"] .tables .avatar {
+  border-radius: 12px;
+}
+
+:root[data-theme="obsidian"] .badge.accent {
+  color: var(--highlight);
+}
+
+:root[data-theme="obsidian"] .tables .primary:not(:disabled) {
+  border-color: color-mix(in srgb, var(--text) 12%, transparent);
+  background: color-mix(in srgb, var(--text) 13%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 24%, transparent);
+  color: var(--text);
+}
+
+:root[data-theme="obsidian"] .tables .primary:not(:disabled):hover {
+  background: var(--highlight);
+  color: var(--shade);
+}
+
+/* Hearth & Timber: smoked oak, a fire somewhere to the right, and a carved frame. */
+
+:root[data-theme="hearth"] body::before {
+  background:
+    url("./art/hearth-embers.svg") center bottom / cover no-repeat,
+    radial-gradient(44rem 40rem at 76% 64%, color-mix(in srgb, var(--glow) 46%, transparent), color-mix(in srgb, var(--glow) 18%, transparent) 52%, transparent 84%),
+    radial-gradient(35rem 20rem at 10% 42%, color-mix(in srgb, var(--glow) 16%, transparent), transparent 72%),
+    linear-gradient(color-mix(in srgb, var(--bg) 87%, transparent), color-mix(in srgb, var(--bg) 87%, transparent)),
+    url("./art/wood-down.svg") 0 0 / 360px 720px;
+}
+
+:root[data-theme="hearth"] .top {
+  border-bottom-color: color-mix(in srgb, var(--border) 60%, var(--bg));
+  background:
+    linear-gradient(color-mix(in srgb, var(--raised) 55%, transparent), color-mix(in srgb, var(--bg) 62%, transparent)),
+    url("./art/wood-across.svg") 0 0 / 720px 240px,
+    var(--raised);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--gleam) 20%, transparent),
+    0 6px 20px color-mix(in srgb, var(--shade) 60%, transparent);
+}
+
+:root[data-theme="hearth"] :is(.brand, h1, h2) {
+  text-shadow: 0 1px 0 var(--shade);
+}
+
+:root[data-theme="hearth"] .mark i:is(:first-child, :last-child) {
+  background: var(--highlight);
+}
+
+:root[data-theme="hearth"] .top nav {
+  gap: 0.25rem;
+}
+
+:root[data-theme="hearth"] .top nav a {
+  align-self: center;
+  min-height: 2.25rem;
+  padding-inline: 1rem;
+  border: 0;
+  border-radius: 10px;
+  color: color-mix(in srgb, var(--text) 74%, var(--muted));
+}
+
+:root[data-theme="hearth"] .top nav a[aria-current="page"] {
+  background: color-mix(in srgb, var(--shade) 70%, transparent);
+  box-shadow:
+    inset 0 1px 3px var(--shade),
+    0 1px 0 color-mix(in srgb, var(--gleam) 14%, transparent);
+  color: var(--highlight);
+}
+
+:root[data-theme="hearth"] .hero h1 {
+  line-height: 0.98;
+}
+
+:root[data-theme="hearth"] .hero h1 > span {
+  background: linear-gradient(var(--gleam) 15%, var(--accent) 70%, color-mix(in srgb, var(--lip) 40%, var(--accent)));
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+}
+
+:root[data-theme="hearth"] .play-now {
+  min-height: 3.5rem;
+  border-radius: 16px;
+  font: 600 1.375rem/1 var(--display);
+}
+
+:root[data-theme="hearth"] button[role="tab"] {
+  font: 600 1.0625rem/1 var(--display);
+}
+
+:root[data-theme="hearth"] [aria-selected="true"] > .count {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+:root[data-theme="hearth"] .count {
+  font-family: var(--ui);
+}
+
+:root[data-theme="hearth"] :is(.card, .floating) {
+  border-color: color-mix(in srgb, var(--border) 46%, var(--bg));
+}
+
+:root[data-theme="hearth"] .avatar {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--lip) 45%, var(--highlight)),
+    0 2px 6px var(--shade);
+}
+
+:root[data-theme="hearth"] .tables {
+  gap: 0.5rem;
+  padding-block: 0.375rem 0.25rem;
+}
+
+:root[data-theme="hearth"] .tables li {
+  padding-inline: 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--border) 42%, var(--bg));
+  border-radius: 14px;
+  background:
+    linear-gradient(color-mix(in srgb, var(--surface) 74%, transparent), color-mix(in srgb, var(--bg) 84%, transparent)),
+    url("./art/wood-across.svg") 0 0 / 720px 240px,
+    var(--raised);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--gleam) 20%, transparent);
+}
+
+:root[data-theme="hearth"] .tables li:nth-child(even) {
+  background-position:
+    0 0,
+    -260px -90px;
+}
+
+:root[data-theme="hearth"] .badge.accent {
+  color: var(--highlight);
+}
+
+:root[data-theme="hearth"] .tables .primary:not(:disabled) {
+  border-color: color-mix(in srgb, var(--border) 80%, var(--lip));
+  background: linear-gradient(color-mix(in srgb, var(--lip) 48%, var(--raised)), color-mix(in srgb, var(--lip) 24%, var(--raised)));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--gleam) 40%, transparent),
+    0 2px 0 var(--shade);
+  color: var(--gleam);
+}
+
+:root[data-theme="hearth"] .tables .primary:not(:disabled):hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* Four lengths of oak, lit from above. Where they meet, the light changes along the mitre. */
+:root[data-theme="hearth"] .board-frame {
+  border-radius: 12px;
+  background:
+    conic-gradient(from 45deg, color-mix(in srgb, var(--shade) 26%, transparent) 25%, color-mix(in srgb, var(--shade) 46%, transparent) 0 50%, color-mix(in srgb, var(--shade) 16%, transparent) 0 75%, color-mix(in srgb, var(--gleam) 12%, transparent) 0),
+    url("./art/wood-across.svg") 0 0 / 720px 240px,
+    color-mix(in srgb, var(--lip) 34%, var(--raised));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--gleam) 48%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--shade) 60%, transparent),
+    0 12px 28px color-mix(in srgb, var(--shade) 60%, transparent),
+    0 0 60px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+:root[data-theme="hearth"] .board {
+  border-radius: 0;
+  box-shadow:
+    0 0 0 2px var(--shade),
+    0 0 0 3px color-mix(in srgb, var(--lip) 30%, var(--accent)),
+    0 0 0 4px color-mix(in srgb, var(--shade) 60%, transparent);
+}
+
+/* Tactical: a map table. Lines, corner marks and readouts, and light only where it means something. */
+
+:root[data-theme="tactical"] body::before {
+  --major: color-mix(in srgb, var(--glow) 6%, transparent);
+  --minor: color-mix(in srgb, var(--glow) 3%, transparent);
+  background:
+    linear-gradient(var(--major) 1px, transparent 1px) 0 -1px / 80px 80px,
+    linear-gradient(90deg, var(--major) 1px, transparent 1px) -1px 0 / 80px 80px,
+    linear-gradient(var(--minor) 1px, transparent 1px) 0 -1px / 16px 16px,
+    linear-gradient(90deg, var(--minor) 1px, transparent 1px) -1px 0 / 16px 16px;
+}
+
+:root[data-theme="tactical"] :is(.top, footer) {
+  background: color-mix(in srgb, var(--surface) 55%, var(--bg));
+}
+
+:root[data-theme="tactical"] .top nav {
+  gap: 0;
+  margin-block: -0.25rem;
+  border-left: 1px solid var(--line);
+}
+
+:root[data-theme="tactical"] .top nav a {
+  padding-inline: 1.375rem;
+  border-right: 1px solid var(--line);
+  font: 500 0.875rem/1 var(--mono);
+}
+
+:root[data-theme="tactical"] .top nav a[aria-current="page"] {
+  background: var(--raised);
+}
+
+:root[data-theme="tactical"] .network {
+  color: var(--accent);
+}
+
+:root[data-theme="tactical"] :is(.badge, .time, .count, .who > .muted, .left, .pill, button:not(.primary, [role="tab"], .cell)) {
+  font-family: var(--mono);
+}
+
+:root[data-theme="tactical"] button:not(.primary, [role="tab"], .cell, .quiet, .small) {
+  font-size: 0.8125rem;
+}
+
+/* Corner marks. They are painted on the edge itself, so nothing has to stand over the content. */
+:root[data-theme="tactical"] :is(.card, .hero-art),
+:root[data-theme="tactical"] .lobby-board::before {
+  --bracket: var(--muted);
+  --mark: linear-gradient(var(--bracket) 0 0) no-repeat border-box;
+  border: 1px solid var(--line);
+  background:
+    var(--mark) 0 0 / 14px 2px,
+    var(--mark) 0 0 / 2px 14px,
+    var(--mark) 100% 0 / 14px 2px,
+    var(--mark) 100% 0 / 2px 14px,
+    var(--mark) 0 100% / 14px 2px,
+    var(--mark) 0 100% / 2px 14px,
+    var(--mark) 100% 100% / 14px 2px,
+    var(--mark) 100% 100% / 2px 14px,
+    var(--card);
+}
+
+:root[data-theme="tactical"] .hero:not(.compact) {
+  padding: 1rem 1.75rem;
+}
+
+:root[data-theme="tactical"] .hero:not(.compact) .hero-art::after {
+  content: "";
+  position: absolute;
+  inset: 0.625rem 0.5rem;
+  background: url("./art/tactical-king.svg") right center / contain no-repeat;
+}
+
+:root[data-theme="tactical"] .hero h1 > span {
+  color: var(--accent);
+}
+
+:root[data-theme="tactical"] .play-now {
+  padding-inline: 1.75rem 2.25rem;
+  font: 700 1.25rem/1 var(--display);
+}
+
+:root[data-theme="tactical"] .play-now:not(:focus-visible) {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 13px), calc(100% - 13px) 100%, 0 100%);
+}
+
+:root[data-theme="tactical"] .tab-list {
+  gap: 0;
+  padding: 0;
+}
+
+:root[data-theme="tactical"] button[role="tab"] {
+  min-height: 2.75rem;
+  padding-inline: 1.25rem;
+  border-right: 1px solid var(--line);
+  font: 600 1rem/1 var(--display);
+}
+
+:root[data-theme="tactical"] button[role="tab"][aria-selected="true"] {
+  background: var(--raised);
+}
+
+:root[data-theme="tactical"] .count {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+:root[data-theme="tactical"] .tables li {
+  margin-inline: -1rem;
+  padding-inline: 1rem;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+:root[data-theme="tactical"] .tables .for-dusk {
+  box-shadow: inset 3px 0 0 var(--highlight);
+}
+
+:root[data-theme="tactical"] .tables .badge.accent {
+  background: color-mix(in srgb, var(--highlight) 10%, transparent);
+  color: var(--highlight);
+}
+
+:root[data-theme="tactical"] :is(.avatar, .step-mark, .outcome-mark) {
+  border-radius: 0;
+}
+
+:root[data-theme="tactical"] .tables .primary:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--bg));
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  color: var(--accent);
+}
+
+:root[data-theme="tactical"] .tables .primary:not(:disabled):hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+:root[data-theme="tactical"] .board {
+  box-shadow:
+    0 0 0 1px var(--bg),
+    0 0 0 2px var(--border);
+}
+
+:root[data-theme="tactical"] .icon {
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+/* Midnight Cyber: a violet horizon, a floor of light, and corners cut off. */
+
+:root[data-theme="cyber"] body::before {
+  background:
+    radial-gradient(38rem 22rem at 43% 30%, color-mix(in srgb, var(--glow) 34%, transparent), transparent 74%),
+    radial-gradient(42rem 34rem at 92% 86%, color-mix(in srgb, var(--glow) 26%, transparent), transparent 74%),
+    url("./art/cyber-floor.svg") center 21rem / max(100%, 90rem) auto no-repeat;
+}
+
+@supports (corner-shape: bevel) {
+  :root[data-theme="cyber"] :is(.card, .hero-art, .floating, .notice, .tx, .my-table, .staked, .ready, .outcome),
+  :root[data-theme="cyber"] .lobby-board::before {
+    border-radius: 18px 0;
+    corner-shape: bevel;
+  }
+
+  :root[data-theme="cyber"] :is(button:not(.primary, .cell, [role="tab"], .promotion *), .profile-pill, .tables li, .pick label, .avatars label, .times label, input) {
+    border-radius: 9px 0;
+    corner-shape: bevel;
+  }
+}
+
+:root[data-theme="cyber"] .top {
+  border-bottom: 0;
+  background:
+    linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--glow) 70%, var(--accent)) 45%, var(--highlight)) 0 100% / 100% 1px no-repeat,
+    color-mix(in srgb, var(--surface) 80%, transparent);
+}
+
+:root[data-theme="cyber"] .mark {
+  transform: skewX(-14deg);
+}
+
+:root[data-theme="cyber"] .mark i {
+  background: color-mix(in srgb, var(--glow) 60%, var(--bg));
+}
+
+:root[data-theme="cyber"] .mark i:is(:first-child, :last-child) {
+  background: var(--accent);
+}
+
+:root[data-theme="cyber"] .top nav {
+  gap: 0.25rem;
+}
+
+:root[data-theme="cyber"] .top nav a {
+  position: relative;
+  padding-inline: 1.125rem;
+  border: 0;
+  font-weight: 600;
+}
+
+/* A slanted light under the words, which themselves stay upright. */
+:root[data-theme="cyber"] .top nav a[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset: 0.3125rem 0.25rem;
+  background: linear-gradient(color-mix(in srgb, var(--accent) 5%, transparent), color-mix(in srgb, var(--accent) 24%, transparent));
+  box-shadow: inset 0 -2px 0 var(--accent);
+  transform: skewX(-20deg);
+}
+
+:root[data-theme="cyber"] .hero:not(.compact) .hero-art {
+  background: url("./art/cyber-knight.svg") right 0.5rem center / auto 100% no-repeat;
+}
+
+:root[data-theme="cyber"] .hero h1 {
+  text-transform: uppercase;
+}
+
+:root[data-theme="cyber"] .hero h1 > span {
+  color: var(--accent);
+  text-shadow: 0 0 34px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+:root[data-theme="cyber"] :is(.primary, .badge):not(:focus-visible) {
+  --cut: 6px;
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+}
+
+:root[data-theme="cyber"] .primary {
+  border-radius: 0;
+  font-weight: 700;
+}
+
+:root[data-theme="cyber"] .primary:not(:focus-visible) {
+  --cut: 9px;
+}
+
+:root[data-theme="cyber"] .play-now:not(:focus-visible) {
+  --cut: 13px;
+}
+
+:root[data-theme="cyber"] .badge {
+  border-color: transparent;
+  background: color-mix(in srgb, currentcolor 17%, var(--surface));
+  font-family: var(--mono);
+}
+
+:root[data-theme="cyber"] .badge.accent {
+  color: var(--highlight);
+}
+
+:root[data-theme="cyber"] .badge.paused {
+  background: var(--warning);
+}
+
+:root[data-theme="cyber"] :is(.who > .muted, .left, .count) {
+  font-family: var(--mono);
+}
+
+:root[data-theme="cyber"] .lobby-board::before,
+:root[data-theme="cyber"] .card {
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line));
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+
+:root[data-theme="cyber"] .tab-list {
+  border-bottom-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+}
+
+:root[data-theme="cyber"] button[role="tab"][aria-selected="true"] {
+  background: linear-gradient(transparent, color-mix(in srgb, var(--accent) 16%, transparent));
+}
+
+:root[data-theme="cyber"] .tables {
+  gap: 0.5rem;
+  padding-block: 0.375rem 0.25rem;
+}
+
+:root[data-theme="cyber"] .tables li {
+  padding-inline: 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--highlight) 40%, var(--line));
+  background: linear-gradient(100deg, color-mix(in srgb, var(--glow) 24%, var(--surface)), var(--surface) 58%);
+}
+
+:root[data-theme="cyber"] .tables:not(:hover, :focus-within) li:first-child,
+:root[data-theme="cyber"] .tables li:is(:hover, :focus-within) {
+  border-color: var(--accent);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--accent) 20%, var(--surface)), var(--surface) 58%);
+}
+
+:root[data-theme="cyber"] .tables .avatar {
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+
+:root[data-theme="cyber"] .tables .primary:not(:disabled) {
+  background: linear-gradient(color-mix(in srgb, var(--glow) 78%, var(--raised)), color-mix(in srgb, var(--glow) 52%, var(--raised)));
+  color: var(--text);
+}
+
+:root[data-theme="cyber"] .tables:not(:hover, :focus-within) li:first-child .primary:not(:disabled),
+:root[data-theme="cyber"] .tables li:is(:hover, :focus-within) .primary:not(:disabled) {
+  background: var(--cta);
+  color: var(--on-accent);
+}
+
+:root[data-theme="cyber"] .board-frame {
+  background: linear-gradient(150deg, var(--accent), color-mix(in srgb, var(--glow) 50%, var(--line)) 45%, var(--highlight));
+  box-shadow: 0 0 44px color-mix(in srgb, var(--glow) 30%, transparent);
+}
+
+:root[data-theme="cyber"] .board {
+  border-radius: 0;
+}
+
+/* Grandmaster: leather, dark walnut and brass, set in Playfair. */
+
+:root[data-theme="grandmaster"] body::before {
+  background:
+    radial-gradient(50rem 30rem at 24% 24%, color-mix(in srgb, var(--glow) 34%, transparent), transparent 74%),
+    radial-gradient(46rem 40rem at 80% 50%, color-mix(in srgb, var(--glow) 22%, transparent), transparent 74%),
+    url("./art/leather.svg") 0 0 / 240px 240px;
+}
+
+:root[data-theme="grandmaster"] .top {
+  border-bottom: 0;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, transparent), var(--accent) 50%, color-mix(in srgb, var(--accent) 16%, transparent)) 0 100% / 100% 1px no-repeat,
+    linear-gradient(var(--surface), var(--bg));
+}
+
+:root[data-theme="grandmaster"] footer {
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--bg));
+  background: var(--bg);
+}
+
+:root[data-theme="grandmaster"] .brand {
+  font-size: 1.375rem;
+}
+
+:root[data-theme="grandmaster"] .mark {
+  border-radius: 0;
+  box-shadow:
+    0 0 0 1px var(--bg),
+    0 0 0 2px var(--accent);
+}
+
+:root[data-theme="grandmaster"] .mark i {
+  background: color-mix(in srgb, var(--glow) 60%, var(--bg));
+}
+
+:root[data-theme="grandmaster"] .mark i:is(:first-child, :last-child) {
+  background: var(--accent);
+}
+
+:root[data-theme="grandmaster"] h2 {
+  font-size: 1.25rem;
+}
+
+:root[data-theme="grandmaster"] .hero h1 {
+  line-height: 0.98;
+}
+
+:root[data-theme="grandmaster"] .hero h1 > span {
+  color: var(--accent);
+}
+
+:root[data-theme="grandmaster"] .play-now {
+  padding-inline: 2.5rem;
+}
+
+:root[data-theme="grandmaster"] :is(.card, .floating) {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--bg));
+}
+
+:root[data-theme="grandmaster"] .card {
+  background: var(--light), var(--card);
+}
+
+:root[data-theme="grandmaster"] .tab-list {
+  gap: 1rem;
+  padding: 0.375rem 1rem 0;
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--bg));
+}
+
+:root[data-theme="grandmaster"] button[role="tab"] {
+  padding-inline: 0;
+  font: 600 1.125rem/1 var(--display);
+}
+
+:root[data-theme="grandmaster"] .count {
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font: 500 0.875rem/1 var(--ui);
+}
+
+:root[data-theme="grandmaster"] :is(.tables, .live-games) li {
+  border-color: color-mix(in srgb, var(--accent) 16%, var(--bg));
+}
+
+:root[data-theme="grandmaster"] .avatar {
+  border-radius: 2px;
+  box-shadow:
+    0 0 0 1px var(--shade),
+    0 0 0 2.5px var(--accent),
+    0 4px 12px var(--shade);
+}
+
+:root[data-theme="grandmaster"] .tables .primary:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--bg));
+  background: var(--button);
+  box-shadow: var(--button-shadow);
+  color: var(--highlight);
+}
+
+:root[data-theme="grandmaster"] .tables .primary:not(:disabled):hover {
+  background: var(--cta);
+  color: var(--on-accent);
+}
+
+/* The table the board stands on. */
+:root[data-theme="grandmaster"] .lobby-board::before {
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--bg));
+  border-radius: 3px;
+  background:
+    var(--light),
+    radial-gradient(closest-side, color-mix(in srgb, var(--shade) 30%, transparent), color-mix(in srgb, var(--shade) 78%, transparent) 130%),
+    linear-gradient(color-mix(in srgb, var(--bg) 46%, transparent), color-mix(in srgb, var(--bg) 46%, transparent)),
+    url("./art/wood-across.svg") 0 0 / 1080px 360px,
+    color-mix(in srgb, var(--glow) 34%, var(--bg));
+}
+
+/* Walnut, mitred at the corners, with a brass line let into it and another around the squares. */
+:root[data-theme="grandmaster"] .board-frame {
+  border-radius: 2px;
+  background:
+    conic-gradient(from 45deg, color-mix(in srgb, var(--shade) 40%, transparent) 25%, color-mix(in srgb, var(--shade) 58%, transparent) 0 50%, color-mix(in srgb, var(--shade) 28%, transparent) 0 75%, color-mix(in srgb, var(--gleam) 9%, transparent) 0),
+    url("./art/wood-across.svg") 0 0 / 720px 240px,
+    color-mix(in srgb, var(--glow) 40%, var(--bg));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--gleam) 40%, transparent),
+    inset 0 0 0 1px var(--shade),
+    0 12px 28px color-mix(in srgb, var(--shade) 70%, transparent);
+}
+
+:root[data-theme="grandmaster"] .board-frame::before {
+  content: "";
+  position: absolute;
+  inset: 0.3125rem;
+  border: 1.5px solid;
+  border-image: linear-gradient(135deg, var(--gleam), var(--lip) 24%, var(--gleam) 42%, var(--lip) 62%, var(--gleam) 82%, var(--lip)) 1;
+  pointer-events: none;
+}
+
+:root[data-theme="grandmaster"] .board {
+  border-radius: 0;
+  box-shadow:
+    0 0 0 2px var(--shade),
+    0 0 0 3.5px color-mix(in srgb, var(--lip) 25%, var(--accent)),
+    0 0 0 4.5px var(--shade);
+}
+
+/*
+ * The small delights. `lib/delight.ts` finds out where the pointer is and what was clicked, and everything here follows.
+ * All of it lets clicks through and takes no room, and it moves only for someone who hasn't asked for less motion.
+ */
+
+/* None of these is inherited, so a card that lights up has nothing inside it styled again. */
+@property --mx {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 50%;
+}
+
+@property --my {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+@property --sheen {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --sweep {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: -40%;
+}
+
+@property --bracket {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
+.moon,
+.embers,
+.readout {
+  display: none;
+}
+
+.embers,
+.embers i {
+  pointer-events: none;
+}
+
+/* Over everything but the wallet's dialog. */
+.delight {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.toast {
+  position: absolute;
+  left: var(--gutter);
+  bottom: 3.25rem;
+  max-width: min(32rem, calc(100% - 2 * var(--gutter)));
+  padding: 0.625rem 1rem;
+  border: var(--stroke) solid var(--highlight);
+  border-radius: var(--radius);
+  background: var(--raised);
+  box-shadow: 0 0.5rem 2rem var(--shade);
+  font: var(--display-weight) 1rem/1.3 var(--display);
+  text-wrap: balance;
+  animation: toast 3.6s ease-out both;
+}
+
+@keyframes toast {
+  0%,
+  100% {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  7%,
+  90% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* As large as what it celebrates, with the sparks in its middle. Around the name at the top of the page they fall. */
+.burst {
+  --size: 5px;
+  --round: 50%;
+  --pace: cubic-bezier(0.1, 0.8, 0.3, 1);
+  position: absolute;
+}
+
+.burst i {
+  --turn: calc(var(--i) * 22.5deg);
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--size);
+  height: var(--size);
+  margin: calc(var(--size) / -2);
+  border-radius: var(--round);
+  background: var(--accent);
+  animation: burst 1.1s var(--pace) both;
+}
+
+.burst.brand i {
+  --turn: calc(var(--i) * 13deg - 8deg);
+}
+
+.burst i:nth-child(even) {
+  background: var(--gleam);
+}
+
+.burst i:nth-child(3n) {
+  background: var(--highlight);
+}
+
+.burst::before,
+.burst::after {
+  position: absolute;
+}
+
+@keyframes burst {
+  from {
+    transform: rotate(var(--turn)) translateX(0.5rem) rotate(calc(-1 * var(--tilt, var(--turn))));
+  }
+  50% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: rotate(var(--turn)) translateX(calc(3rem + var(--r) * 5rem)) rotate(calc(-1 * var(--tilt, var(--turn)))) scale(0.5);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .cell.own .piece {
+    transition: transform 120ms ease-out;
+  }
+
+  .cell.own:not(.lifted):hover .piece {
+    transform: translateY(-2px) scale(1.03);
+  }
+}
+
+/* Arcade: a button goes down into its own shadow, and the moon answers. */
+
+:root[data-theme="arcade"] :is(button, .button).primary:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: 1px 1px 0 var(--shade);
+}
+
+:root[data-theme="arcade"] .hero-art {
+  overflow: hidden;
+}
+
+/* The words and the button stay above the moon where a narrow window brings them together. */
+:root[data-theme="arcade"] .hero > :is(div:first-child, .play-now) {
+  z-index: 1;
+}
+
+:root[data-theme="arcade"] .hero:not(.compact) .moon {
+  display: block;
+  position: absolute;
+  right: 51px;
+  bottom: 90px;
+  width: 152px;
+  height: 152px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+/* It takes the colour and keeps the light, so the king in front of it stays black. */
+:root[data-theme="arcade"] .moon:is([data-tint="1"], [data-tint="2"], [data-tint="3"]) {
+  background: var(--tint);
+  box-shadow:
+    0 0 0 12px color-mix(in srgb, var(--tint) 45%, transparent),
+    0 0 0 24px color-mix(in srgb, var(--tint) 22%, transparent);
+  mix-blend-mode: color;
+}
+
+:root[data-theme="arcade"] .moon[data-tint="1"] {
+  --tint: var(--accent);
+}
+
+:root[data-theme="arcade"] .moon[data-tint="2"] {
+  --tint: var(--danger);
+}
+
+:root[data-theme="arcade"] .moon[data-tint="3"] {
+  --tint: var(--border);
+}
+
+/* Drawn in the pixels of the picture, which are 3 px wide. */
+.shooting-star {
+  position: absolute;
+  top: 1.125rem;
+  right: 13rem;
+  width: 9px;
+  height: 3px;
+  background: var(--text);
+  box-shadow:
+    0 -3px 0 var(--text),
+    9px -3px 0 var(--gleam),
+    18px -3px 0 var(--highlight),
+    27px -6px 0 color-mix(in srgb, var(--highlight) 75%, transparent),
+    36px -6px 0 color-mix(in srgb, var(--highlight) 50%, transparent),
+    45px -9px 0 color-mix(in srgb, var(--highlight) 28%, transparent);
+  animation: fall 900ms steps(30) both;
+}
+
+@keyframes fall {
+  70% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translate(-30rem, 7.5rem);
+  }
+}
+
+.shimmer {
+  animation: shimmer 1.6s steps(12);
+}
+
+@keyframes shimmer {
+  20%,
+  70% {
+    filter: drop-shadow(3px 3px 0 var(--shade)) drop-shadow(0 0 9px var(--highlight)) brightness(1.3);
+  }
+}
+
+:root[data-theme="arcade"] .burst {
+  --size: 6px;
+  --round: 0;
+  --pace: steps(10);
+}
+
+/* Classic: the button's lip gives way, and it springs back. */
+
+:root[data-theme="classic"] :is(button, .button).primary {
+  transition:
+    background-color 120ms ease-out,
+    box-shadow 160ms ease-out,
+    transform 260ms cubic-bezier(0.3, 2.4, 0.5, 1);
+}
+
+:root[data-theme="classic"] :is(button, .button).primary:active:not(:disabled) {
+  box-shadow:
+    inset 0 -1px 0 var(--lip),
+    0 0 0 transparent,
+    inset 0 1px 0 color-mix(in srgb, var(--text) 60%, transparent);
+  transform: translateY(2px);
+  transition-duration: 40ms;
+}
+
+:root[data-theme="classic"] .play-now:active:not(:disabled) {
+  transform: translateY(3px);
+}
+
+/* A crown, on the edge of what was won or below the name. */
+:root[data-theme="classic"] .burst::before {
+  content: "";
+  bottom: calc(100% - 0.75rem);
+  left: calc(50% - 1.375rem);
+  width: 2.75rem;
+  height: 2rem;
+  background: linear-gradient(var(--gleam), var(--accent));
+  clip-path: polygon(0 20%, 25% 55%, 50% 0, 75% 55%, 100% 20%, 88% 100%, 12% 100%);
+  animation: crown 1.2s ease-out both;
+}
+
+:root[data-theme="classic"] .burst.brand::before {
+  top: calc(100% + 1rem);
+}
+
+@keyframes crown {
+  from {
+    opacity: 0;
+    transform: scale(0.3) rotate(-14deg);
+  }
+  25% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  38%,
+  75% {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-0.5rem);
+  }
+}
+
+/* Obsidian and Grandmaster: a lamp over the cards, and a glint. */
+
+.card,
+.lobby-board::before {
+  --light: radial-gradient(24rem circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--lamp, transparent) calc(var(--sheen, 0) * var(--lit, 0%)), transparent), transparent);
+}
+
+:root[data-theme="obsidian"] {
+  --lamp: var(--text);
+  --lit: 7%;
+}
+
+:root[data-theme="grandmaster"] {
+  --lamp: var(--accent);
+  --lit: 8%;
+}
+
+/* The brass around a card shines where the lamp is. */
+:root[data-theme="grandmaster"] .card {
+  border-image: radial-gradient(16rem circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--gleam) calc(var(--sheen, 0) * 75%), color-mix(in srgb, var(--accent) 30%, var(--bg))), color-mix(in srgb, var(--accent) 30%, var(--bg))) 1;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :root:is([data-theme="obsidian"], [data-theme="grandmaster"]) .card,
+  :root:is([data-theme="obsidian"], [data-theme="grandmaster"]) .lobby-board::before {
+    transition: --sheen 350ms ease-out;
+  }
+
+  :root:is([data-theme="obsidian"], [data-theme="grandmaster"]) .card:hover {
+    --sheen: 1;
+  }
+
+  :root:is([data-theme="obsidian"], [data-theme="grandmaster"]) .lobby-board:hover::before {
+    --mx: inherit;
+    --my: inherit;
+    --sheen: 1;
+  }
+
+  :root[data-theme="grandmaster"] :is(.tables li, .player) .avatar {
+    transition: box-shadow 250ms ease-out;
+  }
+
+  :root[data-theme="grandmaster"] :is(.tables li, .player):hover .avatar {
+    box-shadow:
+      0 0 0 1px var(--shade),
+      0 0 0 2.5px var(--gleam),
+      0 4px 14px color-mix(in srgb, var(--accent) 45%, var(--shade));
+  }
+}
+
+:root:is([data-theme="obsidian"], [data-theme="grandmaster"]) .burst {
+  --size: 3px;
+}
+
+:root:is([data-theme="obsidian"], [data-theme="grandmaster"]) .burst::before {
+  content: "";
+  top: calc(50% - 3rem);
+  left: calc(100% - 3rem);
+  width: 6rem;
+  height: 6rem;
+  background: radial-gradient(closest-side, var(--text), var(--lamp) 40%, transparent);
+  clip-path: polygon(50% 0, 53% 47%, 100% 50%, 53% 53%, 50% 100%, 47% 53%, 0 50%, 47% 47%);
+  animation: glint 1.1s ease-in-out both;
+}
+
+:root[data-theme="obsidian"] .burst i {
+  background: var(--highlight);
+}
+
+@keyframes glint {
+  from,
+  to {
+    opacity: 0;
+    transform: scale(0.2) rotate(-30deg);
+  }
+  45% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Hearth: embers rise from the fire on the right, and more of them when someone stirs it. */
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-theme="hearth"] .embers {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+  }
+}
+
+.embers i {
+  position: absolute;
+  bottom: -0.5rem;
+  left: calc(42% + var(--r) * 56%);
+  width: calc(2px + var(--r) * 2px);
+  height: calc(2px + var(--r) * 2px);
+  border-radius: 50%;
+  background: var(--gleam);
+  box-shadow: 0 0 6px 1px color-mix(in srgb, var(--accent) 65%, transparent);
+  animation: ember calc(10s + var(--r) * 8s) linear calc(var(--i) * -2.3s) infinite both;
+}
+
+@keyframes ember {
+  from {
+    opacity: 0;
+    transform: none;
+  }
+  12% {
+    opacity: 0.6;
+  }
+  55% {
+    opacity: 0.35;
+    transform: translate(calc((0.5 - var(--r)) * 6rem), -42vh);
+  }
+  to {
+    opacity: 0;
+    transform: translate(calc((var(--r) - 0.5) * 5rem), -78vh);
+  }
+}
+
+:root[data-theme="hearth"] .burst i {
+  top: 100%;
+  left: calc(var(--r) * 100%);
+  box-shadow: 0 0 8px 1px color-mix(in srgb, var(--accent) 70%, transparent);
+  animation: stoke calc(0.7s + var(--r) * 0.5s) ease-out both;
+}
+
+@keyframes stoke {
+  from {
+    opacity: 0;
+    transform: translateY(3.5rem);
+  }
+  25% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translate(calc((var(--r) - 0.5) * 4rem), -3.5rem) scale(0.4);
+  }
+}
+
+/* Tactical: the square under the pointer in the bar above the board, and corner marks that answer. */
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme="tactical"] :is(.practice-head, .player:first-child) > .readout {
+    display: block;
+    min-width: 10ch;
+    border: 1px solid var(--line);
+    color: var(--accent);
+    font: 500 0.75rem/1.375rem var(--mono);
+    text-align: center;
+    opacity: 0;
+    transition: opacity 160ms ease-out;
+  }
+
+  :root[data-theme="tactical"] .practice-head > .readout {
+    margin-left: auto;
+  }
+
+  :root[data-theme="tactical"] :is(.practice, .game-board):has(.board:hover) .readout {
+    opacity: 1;
+  }
+
+  :root[data-theme="tactical"] .card:hover,
+  :root[data-theme="tactical"] .lobby-board:hover::before {
+    --bracket: var(--accent);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :root[data-theme="tactical"] .card:hover,
+  :root[data-theme="tactical"] .lobby-board:hover::before {
+    animation: radar 800ms ease-in-out 2;
+  }
+}
+
+@keyframes radar {
+  50% {
+    --bracket: color-mix(in srgb, var(--accent) 25%, var(--line));
+  }
+}
+
+:root[data-theme="tactical"] .burst {
+  --size: 4px;
+  --round: 0;
+}
+
+:root[data-theme="tactical"] .burst::before {
+  --mark: linear-gradient(var(--accent) 0 0) no-repeat;
+  content: "";
+  inset: -0.625rem;
+  background:
+    var(--mark) 0 0 / 18px 2px,
+    var(--mark) 0 0 / 2px 18px,
+    var(--mark) 100% 0 / 18px 2px,
+    var(--mark) 100% 0 / 2px 18px,
+    var(--mark) 0 100% / 18px 2px,
+    var(--mark) 0 100% / 2px 18px,
+    var(--mark) 100% 100% / 18px 2px,
+    var(--mark) 100% 100% / 2px 18px;
+  animation: lock 1.2s ease-out both;
+}
+
+:root[data-theme="tactical"] .burst::after {
+  content: "TARGET LOCKED" / "";
+  top: calc(100% + 1rem);
+  left: 0;
+  padding: 0 0.5rem;
+  background: var(--bg);
+  color: var(--accent);
+  font: 600 0.8125rem/1.5rem var(--mono);
+  white-space: nowrap;
+  animation: lock 1.2s ease-out both;
+}
+
+@keyframes lock {
+  from {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+  20%,
+  40%,
+  85% {
+    opacity: 1;
+    transform: none;
+  }
+  30% {
+    opacity: 0.3;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* Cyber: a light runs across whatever is pointed at. */
+
+:root[data-theme="cyber"] :is(.primary, .tables li) {
+  --beam: linear-gradient(115deg, transparent calc(var(--sweep, -40%) - 16%), color-mix(in srgb, var(--from) 60%, transparent) var(--sweep, -40%), color-mix(in srgb, var(--highlight) 60%, transparent) calc(var(--sweep, -40%) + 10%), transparent calc(var(--sweep, -40%) + 26%));
+  --from: var(--text);
+}
+
+:root[data-theme="cyber"] .tables li {
+  --from: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :root[data-theme="cyber"] .primary:hover:not(:disabled),
+  :root[data-theme="cyber"] .tables li .primary:hover:not(:disabled) {
+    background: var(--beam), color-mix(in srgb, var(--gleam) 45%, var(--accent));
+    animation: sweep 650ms ease-out;
+  }
+
+  :root[data-theme="cyber"] .tables li:hover {
+    background: var(--beam), linear-gradient(100deg, color-mix(in srgb, var(--accent) 20%, var(--surface)), var(--surface) 58%);
+    animation: sweep 900ms ease-out;
+  }
+}
+
+@keyframes sweep {
+  to {
+    --sweep: 120%;
+  }
+}
+
+/* Sparks that fly the way they point. */
+:root[data-theme="cyber"] .burst i {
+  --tilt: 0deg;
+  width: 14px;
+  height: 2px;
+  border-radius: 0;
+}
+
+:root[data-theme="cyber"] .burst::before {
+  content: "";
+  top: 50%;
+  left: calc(50% - 22rem);
+  width: 44rem;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), var(--highlight), transparent);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--glow) 60%, transparent);
+  animation: scan 1s ease-in-out both;
+}
+
+@keyframes scan {
+  from {
+    opacity: 0;
+    transform: translateY(-2.5rem);
+  }
+  25%,
+  70% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(5rem);
+  }
+}
+
+/* On a phone, the pages and the player share one row in every theme. */
+@media (max-width: 40rem) {
+  :root[data-theme="arcade"] dusk-connect-button {
+    --dconnect-font-sans: var(--plex);
+  }
+
+  :root[data-theme="arcade"] .brand {
+    font-size: 0.9375rem;
+    font-weight: 700;
+  }
+
+  :root[data-theme="grandmaster"] .brand {
+    font-size: 1.0625rem;
+  }
+
+  :root[data-theme="arcade"] .top nav,
+  :root[data-theme="cyber"] .top nav {
+    gap: 0;
+  }
+
+  :root[data-theme="arcade"] .top nav a {
+    gap: 0.3125rem;
+    padding-inline: 0.4375rem;
+    font-size: 0.75rem;
+  }
+
+  :root[data-theme="arcade"] .top nav a[aria-current="page"]::before {
+    width: 0.375rem;
+    height: 0.5rem;
+  }
+
+  :root[data-theme="obsidian"] .top nav a,
+  :root[data-theme="hearth"] .top nav a,
+  :root[data-theme="cyber"] .top nav a,
+  :root[data-theme="tactical"] .top nav a {
+    padding-inline: 0.625rem;
+  }
+
+  :root[data-theme="tactical"] .top nav a {
+    font-size: 0.8125rem;
+  }
+
+  :root[data-theme="arcade"] .hero:not(.compact),
+  :root[data-theme="tactical"] .hero:not(.compact) {
+    padding: 1.25rem 1.125rem;
+  }
+
+  :root[data-theme="arcade"] button[role="tab"] {
+    padding-inline: 0.5rem;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+  }
+
+  :root[data-theme="arcade"] .lobby-tabs .tab-panel,
+  :root[data-theme="hearth"] .lobby-tabs .tab-panel,
+  :root[data-theme="cyber"] .lobby-tabs .tab-panel {
+    padding-inline: 0.5rem;
+  }
+
+  :root[data-theme="obsidian"] .board {
+    border-radius: 0;
+  }
+
+  /* The words need the whole width here, so the pictures step back. */
+  :root[data-theme="arcade"] .hero-art {
+    background:
+      linear-gradient(color-mix(in srgb, var(--bg) 62%, transparent) 0 0),
+      url("./art/arcade-dusk.svg") right bottom / 600px 224px no-repeat,
+      var(--bg);
+  }
+
+  :root[data-theme="arcade"] .hero:not(.compact) .moon {
+    right: 34px;
+    bottom: 84px;
+    width: 102px;
+    height: 102px;
+    margin-bottom: 0;
+  }
+
+  /* The words lie over the moon here, and a tap on them is meant for it. */
+  :root[data-theme="arcade"] .hero:not(.compact) > div:first-child {
+    pointer-events: none;
+  }
+
+  :root[data-theme="tactical"] .hero:not(.compact) .hero-art::after,
+  :root[data-theme="cyber"] .hero:not(.compact) .hero-art {
+    opacity: 0.32;
+  }
+}
+
+@media (max-width: 60rem) {
+  main {
+    padding-block: 1rem 2rem;
+  }
+
+  /* The same height from the first move on, so the buttons below it keep their place. */
+  .game-side > .moves {
+    height: 11rem;
+  }
+
+  .lobby,
+  .game,
+  .profile-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lobby {
+    gap: 2rem;
+  }
+
+  .lobby-tabs .tab-panel,
+  .practice-page .tab-panel {
+    max-height: 24rem;
+  }
+
+  /* So the practice board below doesn't jump when the first tables arrive. */
+  .lobby-tabs .tab-panel {
+    min-height: 12rem;
+  }
+
+  .lobby-board,
+  .game {
+    width: 100%;
+    max-width: 40rem;
+    margin-inline: auto;
+  }
+
+  /* Before a game the decision comes first, and the board after it. */
+  .game.before .game-side {
+    order: -1;
+  }
+}
+
+@media (max-width: 40rem) {
+  /* The board goes to the edges of the window, and there is no room for a frame or a panel around it. */
+  :root {
+    --frame: 0px;
+    --panel: 0px;
+    --hero-size: 2.25rem;
+  }
+
+  .lobby-board::before {
+    display: none;
+  }
+
+  /* Two rows: the name and the wallet, then the pages and the player. */
+  .top {
+    flex-wrap: wrap;
+    column-gap: 1rem;
+    padding-block: 0.5rem 0;
+  }
+
+  .top-end {
+    display: contents;
+  }
+
+  .brand {
+    flex: 1 0 auto;
+    gap: 0.5rem;
+    font-size: 1.0625rem;
+  }
+
+  .top nav {
+    order: 1;
+    flex: none;
+    gap: 1rem;
+    align-self: auto;
+  }
+
+  .top nav a {
+    min-height: 2.5rem;
+  }
+
+  /* It takes what the pages leave, and a long name is cut short, so there are never more than two rows. */
+  .profile-pill {
+    order: 2;
+    flex: 1 1 0;
+    max-width: max-content;
+    margin: 0.25rem 0 0.375rem auto;
+  }
+
+  footer {
+    padding-block: 0.75rem;
+  }
+
+  /* Edge to edge, so squares are 45 px wide on a 360 px phone. */
+  .game-board,
+  .lobby-board .board-frame {
+    margin-inline: calc(-1 * var(--gutter));
+  }
+
+  .board {
+    border-radius: 0;
+  }
+
+  .player {
+    height: auto;
+    min-height: 3.25rem;
+    padding-inline: var(--gutter);
+  }
+
+  .player.winner {
+    padding-inline: calc(var(--gutter) - 3px);
+  }
+
+  /* The name keeps the whole width, and what goes with it stands below. */
+  .player-text {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+
+  .player-text .name {
+    flex: none;
+    max-width: 100%;
+  }
+
+  .practice-bar {
+    flex-wrap: wrap;
+  }
+
+  /* Seven in a row on a phone only 320 px wide. */
+  .practice-actions > button.icon-button,
+  .practice-actions > .reset {
+    flex: 0 1 2.5rem;
+    min-width: 0;
+  }
+
+  .practice-actions > .reset > .icon-button {
+    width: 100%;
+  }
+
+  .practice-bar .move-input {
+    flex: 1 0 100%;
+    margin: 0.125rem 0 0;
+  }
+
+  .hero .play-now {
+    width: 100%;
+  }
+
+  .hero.compact .play-now {
+    width: auto;
+  }
+
+  .looks-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .looks .mini-board {
+    max-width: 16rem;
+    margin-inline: auto;
+  }
+
+  /* The long ones have no room beside the name of the group. */
+  .pick > .hint {
+    position: static;
+  }
+
+  .themes > div,
+  .boards > div,
+  .sets > div {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .tables .left {
+    display: none;
+  }
+
+  .tables li {
+    flex-wrap: wrap;
+    column-gap: 0.5rem;
+  }
+
+  .tables .time {
+    width: 2.75rem;
+    font-size: 1.125rem;
+  }
+
+  .tables .who {
+    padding-left: 2.75rem;
+  }
+
+  .tables .who .avatar {
+    width: 2.125rem;
+    height: 2.125rem;
+    font-size: 0.8125rem;
+  }
+
+  .seat button {
+    min-width: 0;
+  }
+
+  .live-games .mini-board {
+    width: 4rem;
+  }
+
+  .create .choice label {
+    font-size: 0.875rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .piece.arrives {
+    animation: none;
+  }
+
+  button:active,
+  .button:active {
+    transform: none !important;
+  }
+
+  .floating,
+  .promotion,
+  .dice.rolls,
+  .practice-page.enters .game-board,
+  .practice-page.enters .game-side,
+  .progress-line.waits::before,
+  .toast,
+  .shimmer {
+    animation: none;
+  }
+
+  .burst,
+  .shooting-star {
+    display: none;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none;
+  }
+}

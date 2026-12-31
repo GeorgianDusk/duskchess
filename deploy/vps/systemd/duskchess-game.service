@@ -1,0 +1,35 @@
+[Unit]
+Description=DuskChess web, WebSocket and game server
+Wants=network-online.target duskchess-engine.service
+After=network-online.target postgresql.service duskchess-engine.service duskchess-signer.service
+Requires=postgresql.service
+
+[Service]
+User=duskchess-game
+Group=duskchess-game
+WorkingDirectory=/opt/duskchess/services/game-server
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8080
+Environment=PROXY_TRUST=caddy
+Environment=PUBLIC_STAKED_LOBBY_ENABLED=false
+Environment=OUTAGE_MARGIN_BLOCKS=2160
+Environment=ENGINE_URL=http://127.0.0.1:8082
+Environment=WEB_DIST=/opt/duskchess/web-dist
+Environment=CHAIN_HELPER_BIN=/usr/local/bin/duskchess-chain-helper
+ExecStart=/usr/bin/node --env-file=/etc/duskchess/game.env src/main.ts
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=45s
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=768M
+
+[Install]
+WantedBy=multi-user.target

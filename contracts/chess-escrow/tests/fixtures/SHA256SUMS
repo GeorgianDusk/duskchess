@@ -1,0 +1,3 @@
+1868f273d143f1257217ca68b80a84d4c003794ebfadb26f54eefd66df47871c  tests/fixtures/alice.wasm
+a78d3f27c8ad686c255a426d2ab877c3accaaea22bdf0db7378509ab2b67c938  tests/fixtures/transfer_contract.wasm
+64eacc123848559e44dc0a6342e5ba385a62b0c0f0c337c918217a9d5f9124c5  tests/fixtures/forwarder.wasm

@@ -1,0 +1,22 @@
+{
+  "name": "@duskchess/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Two real browsers, the real game server and real PostgreSQL, around a Dusk node that runs in the test. Never contacts dusk:2.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@dusk-network/connect": "0.7.1",
+    "@duskchess/escrow-client": "workspace:*",
+    "@duskchess/game-record": "workspace:*",
+    "@duskchess/protocol": "workspace:*",
+    "@playwright/test": "1.65.0",
+    "@types/node": "24.10.1",
+    "@types/pg": "8.23.1",
+    "pg": "8.23.1",
+    "typescript": "7.1.2"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "@duskchess/stockfish-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs an unmodified Stockfish as a separate process and talks to it only in UCI text. No engine code is linked or bundled.",
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@duskchess/game-record": "workspace:*",
+    "@duskchess/protocol": "workspace:*",
+    "chess.js": "1.4.0",
+    "fastify": "5.12.10",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}

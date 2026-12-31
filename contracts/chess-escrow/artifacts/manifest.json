@@ -1,0 +1,14 @@
+{
+    "toolchain":  {
+                      "rustc":  "rustc 1.94.0 (4a4ef493e 2026-03-02)",
+                      "wasm_opt":  "wasm-opt version 108"
+                  },
+    "chess_escrow.opt.wasm":  {
+                                  "bytes":  80183,
+                                  "sha256":  "0c2cef0fd173cfb05e85dfad396bb84d16a7bb81141d0c0ecd5ca0693497ad74"
+                              },
+    "chess_escrow_data_driver.wasm":  {
+                                          "bytes":  429864,
+                                          "sha256":  "93bd2d0174e9cfc99c83970c352fb5f124b1320c7a42e9ff3f386d02d7ca11cc"
+                                      }
+}

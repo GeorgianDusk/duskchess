@@ -1,0 +1,35 @@
+{
+  "name": "@duskchess/game-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Authoritative chess server: lobby, clocks, rules, staked matches and settlement. PostgreSQL is the truth.",
+  "scripts": {
+    "start": "node src/main.ts",
+    "migrate": "node src/migrate.ts",
+    "review": "node src/review.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@dusk-network/connect": "0.7.1",
+    "@dusk-network/dusk-node": "0.2.0",
+    "@duskchess/game-record": "workspace:*",
+    "@duskchess/protocol": "workspace:*",
+    "@fastify/cookie": "11.1.6",
+    "@fastify/static": "11.0.0",
+    "@fastify/websocket": "11.3.8",
+    "chess.js": "1.4.0",
+    "fastify": "5.12.10",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "@types/pg": "8.23.1",
+    "@types/ws": "8.18.2",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2",
+    "ws": "8.23.4"
+  }
+}

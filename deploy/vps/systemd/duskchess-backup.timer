@@ -1,0 +1,10 @@
+[Unit]
+Description=DuskChess nightly snapshot
+
+[Timer]
+# Never catch up after downtime. A reboot must not be followed by a second interruption.
+OnCalendar=*-*-* 03:30:00 UTC
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
