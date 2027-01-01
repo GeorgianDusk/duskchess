@@ -130,17 +130,22 @@ impl Journal {
         }
     }
 
-    pub(super) fn count(path: &Path, pk: &PublicKey) -> Result<usize> {
+    pub(super) fn summary(path: &Path, pk: &PublicKey) -> Result<(usize, [u8; 32])> {
         let _lock = lock(path)?;
         let bytes = fs::read(path).context("cannot open decision journal")?;
         let sha256 = Sha256::digest(&bytes).into();
         if let Some(entry) = cached(path, sha256, pk) {
-            return Ok(entry.count);
+            return Ok((entry.count, entry.sha256));
         }
         let journal = Self::parse(&bytes, pk)?;
         journal.validate(true)?;
         journal.cache_verified(path, sha256);
-        Ok(journal.entries.len())
+        Ok((journal.entries.len(), sha256))
+    }
+
+    #[cfg(test)]
+    pub(super) fn count(path: &Path, pk: &PublicKey) -> Result<usize> {
+        Ok(Self::summary(path, pk)?.0)
     }
 
     pub(super) fn empty(referee_pk: PublicKey) -> Self {
@@ -284,7 +289,10 @@ pub(super) fn record(
         "journal decision differs from signed message"
     );
     let recorded = journal.lookup(&decision)?;
-    check_freshness()?;
+    // Skip re-querying chain tips under the lock for idempotent replays of already-recorded decisions.
+    if recorded.is_none() {
+        check_freshness()?;
+    }
     let signature = recorded.unwrap_or_else(|| sk.sign(message));
     pk.verify(&signature, message)
         .map_err(|_| anyhow::anyhow!("signature failed local verification"))?;

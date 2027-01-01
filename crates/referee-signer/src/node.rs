@@ -1,5 +1,5 @@
 use std::io::Read;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use escrow_types::{EscrowStatus, MatchRecord, REQUIRED_CHAIN_ID};
@@ -7,6 +7,9 @@ use rkyv::{AlignedVec, Archive};
 use serde::Deserialize;
 
 use crate::Snapshot;
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+pub(super) const FRESHNESS_NODE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
 struct NodeInfo {
@@ -44,18 +47,20 @@ impl Node {
             "node URL must not contain a query or fragment"
         );
         let agent = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(15))
+            .timeout(REQUEST_TIMEOUT)
             .redirects(0)
             .build();
         let base = format!("{}/on", parsed.as_str().trim_end_matches('/'));
         Ok(Self { agent, base })
     }
 
-    fn block_pair(&self) -> Result<BlockPair> {
+    fn block_pair_with_timeout(&self, timeout: Duration) -> Result<BlockPair> {
+        ensure!(!timeout.is_zero(), "block height query timed out");
         // Rusk's RUES endpoint returns GraphQL data without a "data" envelope.
         let response: serde_json::Value = self
             .agent
             .post(&format!("{}/graphql/query", self.base))
+            .timeout(timeout)
             .set("Content-Type", "text/plain")
             .send_string("{ lastBlockPair { json } }")
             .context("block height query failed")?
@@ -69,8 +74,14 @@ impl Node {
         Ok(pair)
     }
 
-    pub(super) fn fetch_tip_height(&self) -> Result<u64> {
-        Ok(self.block_pair()?.last_block.0)
+    fn block_pair(&self) -> Result<BlockPair> {
+        self.block_pair_with_timeout(REQUEST_TIMEOUT)
+    }
+
+    pub(super) fn fetch_tip_height_within(&self, deadline: Instant) -> Result<u64> {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let timeout = remaining.min(FRESHNESS_NODE_TIMEOUT);
+        Ok(self.block_pair_with_timeout(timeout)?.last_block.0)
     }
     fn query(
         &self,

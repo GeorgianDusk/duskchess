@@ -3,6 +3,10 @@ name = "duskchess-referee-signer"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# Allow --unsafe-offline-fixture in release builds (always available in debug/test builds).
+offline-fixture = []
+
 [dependencies]
 anyhow = "1"
 base64 = "0.22"

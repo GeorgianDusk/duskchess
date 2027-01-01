@@ -8,12 +8,19 @@ use game_record::{decode_record, encode_record, game_hash};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    io::{self, Write},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use subtle::ConstantTimeEq;
 use tiny_http::Header;
 use zeroize::Zeroizing;
 
 mod http;
+
+const STATUS_TIP_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Args)]
 pub struct ServeArgs {
@@ -117,11 +124,23 @@ fn same_configuration(a: &EscrowStatus, b: &EscrowStatus) -> bool {
 }
 
 impl ServeArgs {
-    pub fn run(self) -> Result<()> {
+    pub fn run(mut self) -> Result<()> {
+        if self.secondary_node_url.is_none() {
+            self.secondary_node_url = match env::var("SECONDARY_NODE_URL") {
+                Ok(url) => {
+                    let trimmed = url.trim();
+                    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+                }
+                Err(env::VarError::NotPresent) => None,
+                Err(env::VarError::NotUnicode(_)) => {
+                    anyhow::bail!("SECONDARY_NODE_URL must be valid UTF-8")
+                }
+            };
+        }
         let tokens = Tokens::from_env()?;
         let referee = Referee::from_env()?;
         let pk = PublicKey::from(&*referee.key);
-        Journal::count(&self.journal, &pk)?;
+        Journal::summary(&self.journal, &pk)?;
         let node = Node::new(&self.node_url)?;
         let status = node.status(self.contract_id)?;
         ensure!(
@@ -135,30 +154,43 @@ impl ServeArgs {
             );
         }
         let bind = self.bind.clone();
-        http::serve(&bind, move |req| {
-            let route = (req.method.as_str(), req.path.as_str());
-            let Some(role) = tokens.role(&req.headers, route == ("GET", "/v1/status")) else {
-                return Ok((401, json!({"error":"unauthorized"})));
-            };
-            let body = match route {
-                ("GET", "/v1/status") => self.status(&referee, &node, role)?,
-                ("POST", "/v1/verify" | "/v1/settle") => {
-                    let Some(body) = req.read_body()? else {
-                        return Ok((413, json!({"error":"body too large"})));
-                    };
-                    self.sign(&referee, &body, req.path == "/v1/settle")?
+        let single_node = self.secondary_node_url.is_none();
+        http::serve(
+            &bind,
+            move || {
+                if single_node {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "warning: running with a single Dusk node; configure SECONDARY_NODE_URL or --secondary-node-url for cross-node verification"
+                    );
                 }
-                _ => return Ok((404, json!({"error":"not found"}))),
-            };
-            Ok((200, body))
-        })
+            },
+            move |req| {
+                let route = (req.method.as_str(), req.path.as_str());
+                let Some(role) = tokens.role(&req.headers, route == ("GET", "/v1/status")) else {
+                    return Ok((401, json!({"error":"unauthorized"})));
+                };
+                let body = match route {
+                    ("GET", "/v1/status") => self.status(&referee, &node, role)?,
+                    ("POST", "/v1/verify" | "/v1/settle") => {
+                        let Some(body) = req.read_body()? else {
+                            return Ok((413, json!({"error":"body too large"})));
+                        };
+                        self.sign(&referee, &body, req.path == "/v1/settle")?
+                    }
+                    _ => return Ok((404, json!({"error":"not found"}))),
+                };
+                Ok((200, body))
+            },
+        )
     }
 
     fn status(&self, referee: &Referee, node: &Node, role: &str) -> Result<Value> {
-        let count = Journal::count(&self.journal, &PublicKey::from(&*referee.key))?;
+        let (count, head) = Journal::summary(&self.journal, &PublicKey::from(&*referee.key))?;
+        let tip = node.fetch_tip_height_within(Instant::now() + STATUS_TIP_TIMEOUT)?;
         Ok(
             json!({"refereePk":referee.public_key(),"contractId":hex::encode(self.contract_id),
-            "journalEntries":count,"nodeTip":node.fetch_tip_height()?,"role":role}),
+            "journalEntries":count,"journalHead":hex::encode(head),"nodeTip":tip,"role":role}),
         )
     }
 

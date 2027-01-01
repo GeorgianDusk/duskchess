@@ -8,6 +8,7 @@ use std::env;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use dusk_bytes::Serializable;
@@ -23,6 +24,9 @@ use zeroize::Zeroizing;
 
 const KEY_VAR: &str = "DUSKCHESS_REFEREE_KEY_FILE";
 const MIN_BLOCKS: u64 = 6;
+/// Bound connect and read time spent confirming chain freshness while holding the journal lock
+/// (note: ureq 2's per-request timeout does not cover OS DNS lookup).
+const FRESHNESS_BUDGET: Duration = Duration::from_secs(8);
 
 pub fn parse_hex32(input: &str) -> Result<[u8; 32], &'static str> {
     let mut bytes = [0; 32];
@@ -184,8 +188,9 @@ impl Referee {
             &pk,
             &message,
             || {
+                let deadline = Instant::now() + FRESHNESS_BUDGET;
                 for node in &snapshot.nodes {
-                    snapshot.check_margin(node.fetch_tip_height()?)?;
+                    snapshot.check_margin(node.fetch_tip_height_within(deadline)?)?;
                 }
                 Ok(())
             },
