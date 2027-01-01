@@ -78,10 +78,16 @@ describe("transactions", () => {
       world.relayer.mode = "ok";
     }
     const claimed = () => world.chain.matches.get(game.escrowId)!.state === "Claimed";
-    await expect.poll(async () => (await run(1), claimed()), { timeout: 6_000 }).toBe(true);
     try {
-      // Nothing becomes final for a while, so the worker sees the payout and waits.
+      if (last === "DONE") {
+        // Wait until the match is Settled (so signer finality checks have already passed) before raising finalityLag.
+        await expect
+          .poll(async () => (await run(1), world.chain.matches.get(game.escrowId)!.state), { timeout: 6_000 })
+          .toBe("Settled");
+      }
+      // Nothing becomes final for a while, so the worker sees the payout and waits instead of finalizing it before we revert.
       world.chain.finalityLag = 60n;
+      await expect.poll(async () => (await run(1), claimed()), { timeout: 6_000 }).toBe(true);
       await run(4);
       expect((await jobOf(world, game.matchId)).step).not.toBe(last);
       // That block is replaced. The payout happens again, 40 blocks later.

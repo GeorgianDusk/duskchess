@@ -27,12 +27,12 @@ afterAll(async () => {
 type Setup = Omit<VisitOptions, "url" | "path" | "size">;
 const fake = (): FakeServer => new FakeServer({ rendering: false });
 
-/** Opens one page, and fails for anything the page or its console complained about. */
-async function open(size: Size, path: string, setup: Setup, look: (visited: Visit & { page: Page }) => Promise<void>): Promise<void> {
+/** Opens one page, and fails for anything the page or its console complained about, other than what a test causes itself. */
+async function open(size: Size, path: string, setup: Setup, look: (visited: Visit & { page: Page }) => Promise<void>, caused?: RegExp): Promise<void> {
   const visited = await visit(browser, { url: app.url, path, size, ...setup });
   try {
     await look(visited);
-    expect(visited.problems, `${path} at ${size}`).toEqual([]);
+    expect(visited.problems.filter((each) => !caused?.test(each)), `${path} at ${size}`).toEqual([]);
   } finally {
     await visited.close();
   }
@@ -327,6 +327,44 @@ describe.concurrent.each(PAGES)("%s", (_, path, ready, setup) => {
         if (size !== "phone") expect(y, size).toBe(0);
         expect(await violations(page), size).toEqual([]);
       })
+    );
+  });
+});
+
+describe.concurrent("a game that only this browser could check", () => {
+  /** The chain has the match but no hash for it yet, or its contract answers nothing at all. */
+  const chainWith = (change: Partial<NonNullable<Setup["chain"]>>): Setup => {
+    const setup = over("staked", SCHOLARS_MATE.slice(0, 6));
+    return { ...setup, chain: { ...setup.chain!, ...change } };
+  };
+  const noHash = { [CONTRACT]: { driver: "phase1" as const, status: STATUS, matches: { [GOLDEN_MATCH_ID]: record({}) } } };
+
+  it.each([
+    ["neutral", "Its hash isn’t on chain yet", () => chainWith({ escrows: noHash }), undefined],
+    ["warning", "The chain can’t be read right now", () => chainWith({ contractDown: true }), /^console: Failed to load resource: .* 500 /],
+  ] as const)("says so in a %s pill and drawer that fit, are readable and move nothing", async (tone, said, setup, caused) => {
+    await everySize((size) =>
+      open(size, `/play/${MATCH}`, setup(), async ({ page }) => {
+        const where = `${tone} at ${size}`;
+        const pill = page.locator(`.verified.${tone} summary`, { hasText: "Checked locally" });
+        await pill.waitFor();
+        await settled(page);
+        const closed = await pageScroll(page);
+        // A phone scrolls down a finished game anyway, and never sideways.
+        expect([closed.x, size === "phone" ? 0 : closed.y], where).toEqual([0, 0]);
+        expect(await violations(page), where).toEqual([]);
+        // One line, like every other button in its row.
+        const { height } = (await pill.boundingBox())!;
+        expect(height, where).toBeLessThan(40);
+
+        await pill.click();
+        await expectFloat(page, ".verified-body", where);
+        expect(await page.locator(`.verified-body .badge.${tone}`).innerText(), where).toBe(said);
+        expect(await pageScroll(page), where).toEqual(closed);
+        // Nothing in the drawer is wider than the drawer.
+        expect(await page.locator(".verified-body").evaluate((body) => body.scrollWidth - body.clientWidth), where).toBe(0);
+        expect(await violations(page), where).toEqual([]);
+      }, caused)
     );
   });
 });

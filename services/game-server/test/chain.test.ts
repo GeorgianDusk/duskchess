@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ARGUMENT_BYTES, callArguments, checkFunding, findCall, findCalls, findCreate, openChain, readTip, ValueError, type Chain, type MatchRecord } from "../src/chain.ts";
-import { engineClient, helperRelayer, helperVerifier, signerClient, SignerError } from "../src/clients.ts";
+import { chainFetch, engineClient, helperRelayer, helperVerifier, signerClient, SignerError } from "../src/clients.ts";
 import { ALICE, BOB, newAccount } from "./helpers.ts";
 
 const CONTRACT = "ce".repeat(32);
@@ -35,6 +35,26 @@ const funded: MatchRecord = {
 };
 type Tx = NonNullable<Awaited<ReturnType<Chain["transaction"]>>>;
 const join1: Tx = { blockHeight: 1_000, isFinal: true, error: null, callData: { contractId: CONTRACT, fnName: "join_match", data: MATCH } };
+
+it("aborts an in-flight chain read on shutdown even when the SDK supplied a timeout", async () => {
+  const shutdown = new AbortController();
+  const node = createServer(() => shutdown.abort());
+  await new Promise<void>((resolve) => node.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `http://127.0.0.1:${(node.address() as AddressInfo).port}`;
+    await expect(chainFetch(shutdown.signal)(url, { signal: AbortSignal.timeout(10_000) })).rejects.toMatchObject({ name: "AbortError" });
+  } finally {
+    node.closeAllConnections();
+    node.close();
+  }
+});
+
+it("refuses to spawn a broadcast if shutdown begins during encoding", async () => {
+  const shutdown = new AbortController();
+  const chain = { contractId: CONTRACT, encode: async () => { shutdown.abort(); return MATCH; } };
+  const relayer = helperRelayer({ bin: "must-not-run", args: [] }, "http://localhost", chain, shutdown.signal);
+  await expect(relayer.submit({ fn: "expire", matchId: MATCH })).rejects.toThrow("relayer shutting down");
+});
 
 describe("checkFunding", () => {
   const verdict = async (tx: Tx | null | Error, match: MatchRecord | null | Error = funded) => {
@@ -376,6 +396,11 @@ describe("the programs beside the server", () => {
     await expect(engine.health()).rejects.toThrow(/503/);
     answer = () => [200, {}];
     await engine.health();
+
+    const controller = new AbortController();
+    const cancellable = engineClient(url, null, controller.signal);
+    controller.abort();
+    await expect(cancellable.health()).rejects.toThrow();
   });
 
   it("shows the engine worker its token with every question, and none if there isn't one", async () => {

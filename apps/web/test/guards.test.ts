@@ -12,7 +12,7 @@ import { RING, ROOK } from "../src/components/RookMoon";
 import { PAGE_META, robotsOf, SITE } from "../src/lib/page-meta";
 import { DEFAULT_SITE_THEME, SITE_THEME_KEY, SITE_THEMES } from "../src/lib/site-theme";
 import { LICENSED, PIECES } from "../src/views/Licences";
-import { contrast, filesIn, importsFrom, isCopyleft, licenceProblems, lightProblems, recoveryProblems, REPO, slash, strayColours, svgProblems, tokensOf, WEB, type Graph } from "./guards";
+import { contrast, filesIn, importsFrom, judgeLicence, licenceProblems, lightProblems, recoveryProblems, REPO, slash, strayColours, svgProblems, tokensOf, WEB, type Graph } from "./guards";
 
 const read = (path: string): string => readFileSync(resolve(WEB, path), "utf8");
 const sha256 = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -368,7 +368,7 @@ describe("3. licences", () => {
   const all = resolvePackages({ dev: true });
   const shipped = resolvePackages({ dev: false }).filter((p) => !p.workspace);
 
-  it("lets no GPL or AGPL package into apps/web, development tools included", () => {
+  it("lets only packages under an allowed licence into apps/web, development tools included", () => {
     expect(all.length).toBeGreaterThan(40);
     expect(all.map((p) => p.name)).toEqual(expect.arrayContaining(["chess.js", "react", "vite", "axe-core", "@duskchess/protocol"]));
     expect(licenceProblems(all)).toEqual([]);
@@ -386,9 +386,133 @@ describe("3. licences", () => {
     expect(licenceProblems([{ name, version: "1.0.0", licence, workspace: false }])).toHaveLength(1);
   });
 
-  it("reads licence expressions the way they are meant", () => {
-    expect(["MIT", "MPL-2.0", "BSD-2-Clause", "OFL-1.1", "(MIT OR GPL-3.0-or-later)", "LGPL-3.0"].filter(isCopyleft)).toEqual([]);
-    expect(["GPL-3.0", "(GPL-2.0 OR AGPL-3.0)", "MIT AND GPL-3.0"].filter(isCopyleft)).toHaveLength(3);
+  it("checks raw licence arrays instead of flattened strings", () => {
+    expect(
+      licenceProblems([{ name: "malformed", version: "1.0.0", licence: "(MIT OR GPL-3.0)", rawLicence: ["(MIT", "GPL-3.0)"], workspace: false }])
+    ).toHaveLength(1);
+  });
+
+  describe("the release gate's reading of a licence", () => {
+    it("allows every one that is really here: the packages, the development tools and the shipped notices", () => {
+      const named = [...readFileSync(NOTICES, "utf8").matchAll(/^={78}\r?\n.+ \(([^()]+)\)\r?\n={78}$/gm)].map((m) => m[1]!);
+      // Eighteen packages and six sets of pieces.
+      expect([shipped.length, named.length]).toEqual([18, 24]);
+      const here = [...new Set([...all.filter((p) => !p.workspace).map((p) => p.licence), ...named])].sort();
+      expect(here).toEqual(expect.arrayContaining(["Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MIT", "MPL-2.0", "OFL-1.1"]));
+      expect(here.filter((licence) => judgeLicence(licence) !== "allowed")).toEqual([]);
+    });
+
+    it.each([
+      "0BSD",
+      "BlueOak-1.0.0",
+      "CC0-1.0",
+      "CC-BY-4.0",
+      "Unlicense",
+      "WTFPL",
+      "Zlib",
+      "Apache-2.0+",
+      "Apache-2.0 WITH LLVM-exception",
+      "GPL-3.0-only OR MIT",
+      "(MIT OR GPL-3.0-or-later)",
+      "GPL-2.0+ OR BSD-3-Clause",
+      "GPL-2.0-only WITH Classpath-exception-2.0 OR MIT",
+      "MIT AND (ISC OR AGPL-3.0-only)",
+      " ( MIT  AND\tISC ) ",
+      // AND binds before OR.
+      "MIT OR ISC AND GPL-3.0-only",
+      { type: "MIT", url: "https://x.example" },
+      [{ type: "GPL-2.0" }, { type: "MIT" }],
+      ["MIT", "Apache-2.0"],
+    ])("allows %j", (licence) => {
+      expect(judgeLicence(licence)).toBe("allowed");
+    });
+
+    it.each([
+      "GPL-3.0",
+      "GPL-2.0+",
+      "GPL-3.0-only",
+      "GPL-3.0-or-later",
+      "AGPL-3.0-only",
+      "LGPL-3.0-or-later",
+      "(GPL-2.0 OR AGPL-3.0)",
+      "MIT AND AGPL-3.0",
+      "(MIT OR ISC) AND GPL-3.0-only",
+      "GPL-3.0-only WITH Classpath-exception-2.0",
+      { type: "AGPL-3.0" },
+      [{ type: "GPL-2.0" }, { type: "GPL-3.0" }],
+    ])("refuses %j", (licence) => {
+      expect(judgeLicence(licence)).toBe("refused");
+    });
+
+    it.each([
+      // A name that nobody knows, also beside one that would do.
+      "garbage",
+      "GPL-3.0-only OR garbage",
+      "MIT OR garbage",
+      "MIT AND garbage",
+      "GPL-3.0 OR NOASSERTION",
+      "MIT OR NOASSERTION",
+      "MIT OR NONE",
+      "MIT OR UNLICENSED",
+      "NOASSERTION",
+      "NONE",
+      "UNLICENSED",
+      "SEE LICENSE IN LICENSE",
+      "LicenseRef-mine",
+      "MIT OR LicenseRef-mine",
+      // Half an exception, or one that isn't one.
+      "MIT WITH",
+      "WITH",
+      "WITH LLVM-exception",
+      "AGPL-3.0-only OR WITH",
+      "Apache-2.0 WITH garbage",
+      "Apache-2.0 WITH MIT",
+      "Apache-2.0 WITH OR MIT",
+      "Apache-2.0 WITH LLVM-exception LLVM-exception",
+      "(Apache-2.0) WITH LLVM-exception",
+      "LLVM-exception",
+      // Operators with nothing beside them, and brackets with no partner.
+      "MIT OR",
+      "OR MIT",
+      "AND",
+      "MIT AND",
+      "MIT OR OR ISC",
+      "MIT OR AND ISC",
+      "MIT ISC",
+      "(MIT",
+      "MIT)",
+      "()",
+      "MIT OR ()",
+      // Words for people, and ways of writing it that SPDX doesn't have.
+      "GPL-3.0 or later",
+      "GPL-3.0-only or MIT",
+      "MIT and ISC",
+      "MIT or ISC",
+      "mit",
+      "MIT/Apache-2.0",
+      "MIT, ISC",
+      "MIT++",
+      "MIT +",
+      "GPL-3.0-only+",
+      "GPL-3.0-or-later+",
+      "GNU General Public License",
+      "MIT License",
+      // No licence at all.
+      "",
+      "  ",
+      undefined,
+      null,
+      true,
+      3,
+      {},
+      { type: null },
+      { type: "MIT OR garbage" },
+      [],
+      ["MIT", "garbage"],
+      ["MIT", {}],
+    ])("can't read %j, and never takes it for a yes", (licence) => {
+      expect(judgeLicence(licence)).toBe("unreadable");
+    });
   });
 
   it("ships the full text of every licence, up to date", () => {

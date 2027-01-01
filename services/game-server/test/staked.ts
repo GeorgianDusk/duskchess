@@ -17,13 +17,15 @@ export type World = TestServer & {
   end(): Promise<void>;
 };
 
-export async function createWorld(options: { config?: Partial<ServerConfig>; timing?: object; relayer?: false } = {}): Promise<World> {
+export async function createWorld(options: { config?: Partial<ServerConfig>; timing?: object; relayer?: false; onFenced?: () => void; shutdown?: AbortController } = {}): Promise<World> {
   const schema = await createSchema();
   const chain = new FakeChain();
   const signer = new FakeSigner(chain);
   const relayer = new FakeRelayer(chain);
   const engine = new FakeEngine();
   const server = await startTestServer(schema.schema, options.config, {
+    onFenced: options.onFenced,
+    shutdown: options.shutdown,
     verifySignature: fakeVerifier,
     engine,
     staked: { chain, signer, relayer: options.relayer === false ? null : relayer },

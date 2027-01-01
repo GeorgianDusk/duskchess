@@ -15,6 +15,7 @@ use duskchess_referee_signer::Snapshot;
 use escrow_types::{AttestationFields, Outcome};
 use game_record::{GameRecord, encode_record, game_hash};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -532,9 +533,12 @@ fn signed_responses_replay_and_void_override() {
         let n = node(&s, 2);
         let other = node(&s, 2);
         let d = start(serve(dir.path(), &n.url).args(["--secondary-node-url", &other.url]));
+        let initial_head = hex::encode(Sha256::digest(
+            fs::read(dir.path().join("journal")).unwrap(),
+        ));
         assert_eq!(
             d.status(),
-            json!({"role":"signer","journalEntries":0,"nodeTip":100,"contractId":"ce".repeat(32),"refereePk":s.status.referee_pk})
+            json!({"role":"signer","journalEntries":0,"journalHead":initial_head,"nodeTip":100,"contractId":"ce".repeat(32),"refereePk":s.status.referee_pk})
         );
         let mut bytes = game();
         let hash = game_hash(&bytes);
@@ -558,7 +562,13 @@ fn signed_responses_replay_and_void_override() {
         let signed = d.request("verify", PRIMARY_TOKEN, body(&bytes), 200);
         check(&signed, fields.verification_message());
         assert_eq!(signed, d.request("verify", NEXT_TOKEN, body(&bytes), 200));
-        assert_eq!(d.status()["journalEntries"], 1);
+        let verify_head = hex::encode(Sha256::digest(
+            fs::read(dir.path().join("journal")).unwrap(),
+        ));
+        assert_ne!(verify_head, initial_head);
+        let status_after_verify = d.status();
+        assert_eq!(status_after_verify["journalEntries"], 1);
+        assert_eq!(status_after_verify["journalHead"], verify_head);
         bytes[82] ^= 1;
         let mut different = body(&bytes);
         different["outcome"] = json!(outcome);
@@ -568,8 +578,97 @@ fn signed_responses_replay_and_void_override() {
         settle["outcome"] = json!(outcome);
         let signed = d.request("settle", NEXT_TOKEN, settle, 200);
         check(&signed, fields.settle_message(outcome));
-        assert_eq!(d.status()["journalEntries"], 2);
+        let settle_head = hex::encode(Sha256::digest(
+            fs::read(dir.path().join("journal")).unwrap(),
+        ));
+        assert_ne!(settle_head, verify_head);
+        let status_after_settle = d.status();
+        assert_eq!(status_after_settle["journalEntries"], 2);
+        assert_eq!(status_after_settle["journalHead"], settle_head);
     }
+}
+
+#[test]
+fn secondary_node_url_can_be_configured_via_env_and_empty_value_is_ignored() {
+    let (dir, mut s) = setup();
+    let n = node(&s, 2);
+    // An empty SECONDARY_NODE_URL starts cleanly in single-node mode.
+    let d = start(serve(dir.path(), &n.url).env("SECONDARY_NODE_URL", "   "));
+    assert_eq!(d.status()["journalEntries"], 0);
+    drop(d);
+
+    // A configured SECONDARY_NODE_URL is checked on startup and signing even without the CLI flag.
+    s.status.max_stake_lux += 1;
+    let disagreeing = node(&s, 2);
+    failure(
+        serve(dir.path(), &n.url).env("SECONDARY_NODE_URL", &disagreeing.url),
+        "nodes disagree",
+    );
+}
+
+#[test]
+fn stalled_headers_time_out_before_the_full_request_deadline() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    client
+        .write_all(b"POST /v1/verify HTTP/1.1\r\nHost: localhost\r\n")
+        .unwrap();
+    let start = Instant::now();
+    http::handle(server, start + Duration::from_secs(10), |_| {
+        panic!("incomplete headers must not reach handler");
+    });
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed >= Duration::from_millis(1_800) && elapsed < Duration::from_secs(5),
+        "stalled headers held the worker for {elapsed:?}"
+    );
+}
+
+#[test]
+fn body_read_retains_full_deadline_after_headers_complete() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    let payload = br#"{"ok":true}"#;
+    let headers = format!(
+        "POST /v1/verify HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+        payload.len()
+    );
+    client.write_all(headers.as_bytes()).unwrap();
+    let sender = thread::spawn(move || {
+        // Wait longer than HEADER_TIMEOUT (2 s) before sending the body within the 5 s request deadline.
+        thread::sleep(Duration::from_millis(2_200));
+        client.write_all(payload).unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        resp
+    });
+    http::handle(server, Instant::now() + Duration::from_secs(5), |req| {
+        let body = req.read_body()?.unwrap();
+        assert_eq!(body, payload);
+        Ok((200, json!({"accepted": true})))
+    });
+    let response = sender.join().unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 "));
+}
+
+#[test]
+fn idempotent_replay_skips_in_lock_freshness_rpc() {
+    let (dir, s) = setup();
+    let n = node(&s, 2);
+    let d = start(&mut serve(dir.path(), &n.url));
+    let before_first = n.requests.load(Ordering::SeqCst);
+    let first = d.request("verify", PRIMARY_TOKEN, body(&game()), 200);
+    let first_calls = n.requests.load(Ordering::SeqCst) - before_first;
+    // Initial sign: 4 snapshot calls + 1 locked freshness tip query = 5 node RPCs.
+    assert_eq!(first_calls, 5);
+    let before_replay = n.requests.load(Ordering::SeqCst);
+    let replay = d.request("verify", NEXT_TOKEN, body(&game()), 200);
+    assert_eq!(replay, first);
+    let replay_calls = n.requests.load(Ordering::SeqCst) - before_replay;
+    // Replay: 4 snapshot calls only (in-lock freshness tip query skipped).
+    assert_eq!(replay_calls, 4);
 }
 
 #[test]

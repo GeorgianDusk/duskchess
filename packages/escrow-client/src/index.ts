@@ -87,6 +87,7 @@ export {
   loadRecoverable,
   MAX_RECORD_AGE_BLOCKS,
   planRecovery,
+  readRecoverableMatches,
   recoveryCommand,
   staleRecords,
   type RecoverableMatch,

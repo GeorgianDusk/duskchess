@@ -435,25 +435,32 @@ export function StakedPanel({ view }: { view: Staked }) {
   );
 }
 
-/** The hash the contract holds for this match, or null while it has none. */
-export function useHashOnChain(view: MatchView): { hash: string | null; error: string | null } {
+/**
+ * The hash the contract holds for this match, or null while it has none. `loading` only until the chain has answered or
+ * failed for the first time: looking again later takes nothing back that was already said.
+ */
+export function useHashOnChain(view: MatchView): { hash: string | null; error: string | null; loading: boolean } {
   const { registry, clientFor, tip, revision } = useChain();
   const { escrow } = view;
   const entry = registry.contracts.find((c) => c.contractId === escrow?.contractId);
-  const [known, setKnown] = useState<string | null>(null);
+  const subject = escrow ? `${escrow.contractId}:${escrow.escrowMatchId}` : "";
+  const [known, setKnown] = useState({ subject, hash: null as string | null });
+  const final = known.subject === subject ? known.hash : null;
+  const wanted = entry !== undefined && escrow !== null && final === null;
   const read = useLive(
-    entry && escrow && !known
+    wanted
       ? async () => {
           const match = await clientFor(entry).readMatch(escrow.escrowMatchId);
           const hash = match && !/^0+$/.test(match.gameHash) ? match.gameHash : null;
-          if (hash) setKnown(hash);
-          return hash;
+          if (hash) setKnown({ subject, hash });
+          return { hash };
         }
       : null,
-    escrow?.escrowMatchId ?? "",
+    subject,
     `${revision}:${escrow?.settlement?.step ?? ""}`,
     tip.height
   );
-  return { hash: known ?? read.data, error: read.error };
+  const missing = escrow !== null && entry === undefined ? "This contract isn't in this app's registry." : null;
+  return { hash: final ?? read.data?.hash ?? null, error: missing ?? read.error, loading: wanted && read.data === null && read.error === null };
 }
 

@@ -3,7 +3,7 @@ import { TERMINATION as T } from "@duskchess/game-record";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { READY_CHECK_MS } from "../src/escrow-coordinator.ts";
 import { marginProblem } from "../src/settlement-worker.ts";
-import { loadBinding, loadMatch, markCreated, promisedLux } from "../src/store.ts";
+import { abortMatch, loadBinding, loadMatch, markCreated, promisedLux } from "../src/store.ts";
 import { DUSK } from "./fakes.ts";
 import { CASUAL, loseNextCommit, outage } from "./helpers.ts";
 import { awaitDeposit, bothReady, createWorld, deposit, fund, restart, settleUntil, sit, STAKED, view, type Table, type World } from "./staked.ts";
@@ -489,6 +489,149 @@ describe("a stake that was given back", () => {
     }
     expect(asked).not.toContain(table.escrowId);
   }, 30_000);
+
+  it("is still reclaimed when abandoned more than 3 days ago, while never-deposited bindings stop polling after 3 days", async () => {
+    const funded = await created();
+    await waitLong();
+    expect(await stateOf(funded)).toBe("ABORTED ABANDONED");
+    // Backdate past the old 3-day SQL cutoff.
+    await world.db.query("UPDATE escrow_bindings SET updated_at = now() - interval '10 days' WHERE match_id = $1", [funded.matchId]);
+    world.chain.mine(360n);
+    await giveBack(funded);
+
+    const unfunded = await awaitDeposit(world);
+    await waitLong();
+    expect(await stateOf(unfunded)).toBe("ABORTED ABANDONED");
+    await world.db.query("UPDATE escrow_bindings SET updated_at = now() - interval '10 days' WHERE match_id = $1", [unfunded.matchId]);
+    await world.worker.reclaim();
+    const { rows } = await world.db.query<{ returned_at: Date | null }>("SELECT returned_at FROM escrow_bindings WHERE match_id = $1", [unfunded.matchId]);
+    expect(rows[0]!.returned_at).not.toBeNull();
+  }, 30_000);
+
+  it("never marks a confirmed deposit returned on a lagging node null read, and pages past >50 sub-minimum bindings", async () => {
+    const confirmed = await created();
+    await waitLong();
+    expect(await stateOf(confirmed)).toBe("ABORTED ABANDONED");
+    await world.db.query("UPDATE escrow_bindings SET updated_at = now() - interval '10 days' WHERE match_id = $1", [confirmed.matchId]);
+    // Simulate a lagging node returning null for an older binding whose create_tx is already confirmed.
+    const realMatch = world.chain.match;
+    world.chain.match = async () => null;
+    try {
+      await world.worker.reclaim();
+    } finally {
+      world.chain.match = realMatch;
+    }
+    const afterLag = await world.db.query<{ returned_at: Date | null }>("SELECT returned_at FROM escrow_bindings WHERE match_id = $1", [confirmed.matchId]);
+    expect(afterLag.rows[0]!.returned_at).toBeNull();
+
+    // Insert 55 older sub-minimum bindings that the relayer declines, before our eligible match.
+    const { rows: [template] } = await world.db.query(
+      "SELECT seek_id, white_session_id, black_session_id, white_account, black_account FROM matches WHERE id = $1",
+      [confirmed.matchId]
+    );
+    const { rows: [binding] } = await world.db.query(
+      "SELECT contract_id, creator_account, opponent_account FROM escrow_bindings WHERE match_id = $1",
+      [confirmed.matchId]
+    );
+    for (let i = 0; i < 55; i++) {
+      const { rows: [m] } = await world.db.query<{ id: string }>(
+        `INSERT INTO matches (seek_id, kind, base_ms, increment_ms, start_fen, white_session_id, black_session_id, white_account, black_account, phase, owner_epoch, white_ms, black_ms)
+         VALUES ($1, 'STAKED', 180000, 0, 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', $2, $3, $4, $5, 'ABORTED', $6, 180000, 180000)
+         RETURNING id`,
+        [template.seek_id, template.white_session_id, template.black_session_id, template.white_account, template.black_account, world.epoch]
+      );
+      const idBytes = Buffer.alloc(32);
+      idBytes.writeUInt32BE(i + 1, 0);
+      await world.db.query(
+        `INSERT INTO escrow_bindings (match_id, contract_id, escrow_match_id, salt, creator_account, opponent_account, creator_side, stake_lux, state, updated_at)
+         VALUES ($1, $2, $3, $3, $4, $5, 'White', 1, 'ABANDONED', now() - interval '20 days' + $6 * interval '1 second')`,
+        [m!.id, binding.contract_id, idBytes, binding.creator_account, binding.opponent_account, i]
+      );
+    }
+    world.chain.mine(360n);
+    // Page 1 (50 sub-minimum rows) + Page 2 (5 sub-minimum + our confirmed binding), then claim + finality.
+    for (let i = 0; i < 8; i++) await world.worker.reclaim();
+    expect(world.chain.matches.get(confirmed.escrowId)!.state).toBe("Claimed");
+    expect(world.chain.lux(confirmed.creator.session.account!)).toBe(10n * DUSK);
+  }, 30_000);
+});
+
+it("reclaims row 51 on tick two when every persistent abandoned row shares the same microsecond", async () => {
+  const other = await createWorld();
+  try {
+    const table = await awaitDeposit(other);
+    await other.db.query(
+      `WITH copies AS (
+         INSERT INTO matches (seek_id, kind, base_ms, increment_ms, start_fen, white_session_id, black_session_id,
+                              white_account, black_account, phase, owner_epoch, white_ms, black_ms)
+         SELECT seek_id, kind, base_ms, increment_ms, start_fen, white_session_id, black_session_id,
+                white_account, black_account, 'ABORTED', owner_epoch, white_ms, black_ms
+           FROM matches CROSS JOIN generate_series(1, 51) WHERE id = $1 RETURNING id
+       )
+       INSERT INTO escrow_bindings (match_id, contract_id, escrow_match_id, salt, creator_account, opponent_account,
+                                    creator_side, stake_lux, state, updated_at, seen_on_chain_at)
+       SELECT id, contract_id, sha256(uuid_send(id)), salt, creator_account, opponent_account,
+              creator_side, 1, 'ABANDONED', '2027-01-01T00:00:00.123456Z', now()
+         FROM copies CROSS JOIN escrow_bindings WHERE match_id = $1`,
+      [table.matchId]
+    );
+    const { rows } = await other.db.query<{ id: string }>(
+      "SELECT encode(escrow_match_id, 'hex') AS id FROM escrow_bindings WHERE state = 'ABANDONED' ORDER BY updated_at, match_id"
+    );
+    const reads: string[] = [];
+    other.chain.match = async (id) => { if (id !== table.escrowId) reads.push(id); return null; };
+    await other.worker.reclaim();
+    expect(reads).toEqual(rows.slice(0, 50).map((row) => row.id));
+    await other.worker.reclaim();
+    expect(reads.slice(50)).toEqual([rows[50]!.id]);
+    expect((await other.db.query("SELECT 1 FROM escrow_bindings WHERE state = 'ABANDONED' AND returned_at IS NULL")).rowCount).toBe(51);
+  } finally {
+    await other.end();
+  }
+});
+
+it("rechecks the durable deposit observation when a lagging null read races another poll", async () => {
+  const other = await createWorld();
+  try {
+    const table = await awaitDeposit(other);
+    await abortMatch(other.db, table.matchId, other.epoch, "KEEP");
+    await other.db.query("UPDATE escrow_bindings SET updated_at = now() - interval '10 days' WHERE match_id = $1", [table.matchId]);
+    other.chain.match = async () => {
+      await other.db.query("UPDATE escrow_bindings SET seen_on_chain_at = now() WHERE match_id = $1", [table.matchId]);
+      return null;
+    };
+    await other.worker.reclaim();
+    const { rows } = await other.db.query("SELECT returned_at, seen_on_chain_at FROM escrow_bindings WHERE match_id = $1", [table.matchId]);
+    expect(rows).toEqual([{ returned_at: null, seen_on_chain_at: expect.any(Date) }]);
+  } finally {
+    await other.end();
+  }
+});
+
+it.each(["coordinator", "worker"])("remembers a deposit observed by the %s before restart even without a create hash", async (observer) => {
+  const other = await createWorld();
+  try {
+    const table = await awaitDeposit(other);
+    await deposit(other, table); // Visible but not yet final.
+    if (observer === "coordinator") await other.coordinator!.poll();
+    await abortMatch(other.db, table.matchId, other.epoch, "KEEP");
+    if (observer === "worker") await other.worker.reclaim();
+    const binding = await loadBinding(other.db, table.matchId);
+    expect(binding).toMatchObject({ create_tx: null, seen_on_chain_at: expect.any(Date), state: "ABANDONED" });
+    await other.db.query("UPDATE escrow_bindings SET updated_at = now() - interval '10 days' WHERE match_id = $1", [table.matchId]);
+    await other.stop();
+    other.chain.match = async () => null;
+    const next = await restart(other);
+    try {
+      await next.worker.reclaim();
+      const { rows } = await next.db.query("SELECT returned_at FROM escrow_bindings WHERE match_id = $1", [table.matchId]);
+      expect(rows).toEqual([{ returned_at: null }]);
+    } finally {
+      await next.stop();
+    }
+  } finally {
+    await other.end();
+  }
 });
 
 describe("a margin that isn't the contract's", () => {
@@ -540,4 +683,33 @@ describe("a margin that isn't the contract's", () => {
     }
     expect(marginProblem(await world.chain.status(), 2_160)).toBeNull();
   });
+});
+
+it("leaves a table in READY_CHECK instead of cancelling it when shutdown aborts pre-flight chain reads", async () => {
+  const other = await createWorld();
+  let holdStarted = false;
+  let releaseStatus = (): void => {};
+  const gate = new Promise<void>((resolve) => (releaseStatus = resolve));
+  const origStatus = other.chain.status.bind(other.chain);
+  other.chain.status = async () => {
+    holdStarted = true;
+    await gate;
+    throw new DOMException("The operation was aborted", "AbortError");
+  };
+  try {
+    const sitting = sit(other).catch(() => null);
+    await expect.poll(() => holdStarted).toBe(true);
+    const stopping = other.stop();
+    releaseStatus();
+    await stopping;
+    await sitting;
+    const { rows } = await other.schema.admin.query<{ phase: string; status: string }>(
+      "SELECT m.phase, k.status FROM matches m JOIN lobby_seeks k ON k.id = m.seek_id ORDER BY m.created_at DESC LIMIT 1"
+    );
+    expect(rows).toEqual([{ phase: "READY_CHECK", status: "MATCHED" }]);
+  } finally {
+    other.chain.status = origStatus;
+    releaseStatus();
+    await other.end();
+  }
 });

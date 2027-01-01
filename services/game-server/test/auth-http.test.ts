@@ -193,10 +193,10 @@ describe("a wallet login", () => {
     let hungUp = false;
     (thief.socket as unknown as { _receiver: { removeAllListeners(event: string): void } })._receiver.removeAllListeners("conclude");
     thief.socket.once("close", () => (hungUp = true));
-    const from = thief.mark;
     await walletLogin(white, account);
     expect(white.socket).not.toBe(old[0]);
     expect(hungUp).toBe(false);
+    const from = thief.mark;
     thief.socket.send(JSON.stringify({ v: 1, id: "3f2b8c1e-0f5a-4a56-9d6e-1c2b3a4d5e6f", t: "match.resign", d: { matchId: game } }));
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(thief.log.slice(from)).toEqual([]);

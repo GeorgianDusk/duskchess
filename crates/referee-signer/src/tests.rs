@@ -156,6 +156,20 @@ fn ambiguous_or_unknown_journal_domains_fail_closed() {
 }
 
 #[test]
+fn freshness_cannot_renew_an_expired_snapshot_deadline() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("decisions.json");
+    let (signer, mut s) = setup(&path);
+    s.rpc_deadline = Some(Instant::now());
+    s.nodes.push(node::Node::new("http://localhost").unwrap());
+    let err = signer
+        .sign(&s, s.match_id, [0x22; 32], None, None, true)
+        .unwrap_err();
+    assert!(err.to_string().contains("deadline"));
+    assert!(!path.exists());
+}
+
+#[test]
 fn finalized_height_cannot_exceed_tip() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("decisions.json");
