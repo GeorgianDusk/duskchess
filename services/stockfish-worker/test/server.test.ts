@@ -74,25 +74,47 @@ describe("POST /v1/analyze", () => {
     expect(replies.find((r) => r.code === 503)!.body).toEqual({ error: "BUSY" });
   });
 
-  it("counts the time in the queue towards the limit, and never starts an engine for a request that is too old", async () => {
+  it("counts the time in the queue towards the limit, and never starts an engine for a request that gave up", async () => {
     const dir = await mkdtemp(join(tmpdir(), "duskchess-engine-"));
     try {
       const starts = join(dir, "starts");
-      const { app, analyze } = worker("hang", { JOB_TIMEOUT_MS: "800", MAX_QUEUE: "4" }, { FAKE_STARTS: starts });
+      const { app, analyze } = worker("hang", { JOB_TIMEOUT_MS: "600", MAX_QUEUE: "4" }, { FAKE_STARTS: starts });
       await app.ready();
       const started = performance.now();
       const replies = await Promise.all(Array.from({ length: 4 }, () => analyze()));
-      // One after another with a limit each, the last one would have waited over 3 s.
-      expect(performance.now() - started).toBeLessThan(2_400);
+      // One after another with a fresh limit each, four requests would take at least 2.4 s.
+      expect(performance.now() - started).toBeLessThan(1_800);
       for (const { code, body } of replies) {
         expect(code).toBe(200);
         expect(analyzeResponse.parse(body)).toMatchObject({ status: "FAILED", error: "TIMEOUT" });
       }
-      // Request 2 can share a few milliseconds of arrival jitter after request 1's timeout on fast hosts,
-      // but queued requests whose deadline already elapsed must never start an engine.
-      const startedCount = (await readFile(starts)).length;
-      expect(startedCount).toBeGreaterThanOrEqual(1);
-      expect(startedCount).toBeLessThanOrEqual(2);
+      // A queued caller that gives up before its turn must never start an engine at all.
+      const queuedStarts = join(dir, "queued-starts");
+      const live = worker("hang", { JOB_TIMEOUT_MS: "600", MAX_QUEUE: "2" }, { FAKE_STARTS: queuedStarts });
+      const caller2 = new AbortController();
+      await live.app.listen({ host: "127.0.0.1", port: 0 });
+      try {
+        const first = fetch(`${live.app.listeningOrigin}/v1/analyze`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(GAME),
+        });
+        await expect.poll(async () => (await readFile(queuedStarts).catch(() => Buffer.alloc(0))).length).toBe(1);
+        const second = fetch(`${live.app.listeningOrigin}/v1/analyze`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(GAME),
+          signal: caller2.signal,
+        }).catch((error: Error) => error.name);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        caller2.abort();
+        expect(await second).toBe("AbortError");
+        expect((await (await first).json()) as Record<string, unknown>).toMatchObject({ status: "FAILED", error: "TIMEOUT" });
+        expect((await readFile(queuedStarts)).length).toBe(1);
+      } finally {
+        caller2.abort();
+        await live.app.close();
+      }
     } finally {
       await rm(dir, { recursive: true });
     }
