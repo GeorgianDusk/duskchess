@@ -528,4 +528,48 @@ describe("the signer", () => {
     expect(rows.length).toBeGreaterThan(5);
     for (const { result, outcome } of rows) expect([result, 4]).toContain(outcome);
   });
+
+  it("releases analysis attempts and settlement leases cleanly when interrupted by shutdown", async () => {
+    const other = await createWorld();
+    try {
+      let releaseEngine = (): void => {};
+      let releaseSigner = (): void => {};
+      let engineStarted = false;
+      let signerStarted = false;
+      other.engine.analyze = () => {
+        engineStarted = true;
+        return new Promise((_, reject) => {
+          releaseEngine = () => reject(new Error("aborted"));
+        });
+      };
+      other.signer.verify = () => {
+        signerStarted = true;
+        return new Promise((_, reject) => {
+          releaseSigner = () => reject(new Error("aborted"));
+        });
+      };
+      const game = await wonBy(other);
+      // Let the server's own background loops lease both jobs so `other.stop()` drains them before `db.end()`.
+      await other.clock.advance(1_100);
+      await expect.poll(() => engineStarted && signerStarted).toBe(true);
+      const stopping = other.stop();
+      releaseEngine();
+      releaseSigner();
+      await stopping;
+
+      const report = (
+        await other.schema.admin.query<{ status: string; attempts: number; lease_until: Date | null }>(
+          "SELECT status, attempts, lease_until FROM anticheat_reports WHERE match_id = $1",
+          [game.matchId]
+        )
+      ).rows[0]!;
+      expect(report).toEqual({ status: "QUEUED", attempts: 0, lease_until: null });
+      const job = (
+        await other.schema.admin.query<{ lease_until: Date | null }>("SELECT lease_until FROM settlement_jobs WHERE match_id = $1", [game.matchId])
+      ).rows[0]!;
+      expect(job.lease_until).toBeNull();
+    } finally {
+      await other.schema.drop();
+    }
+  }, 30_000);
 });

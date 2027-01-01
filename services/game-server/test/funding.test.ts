@@ -489,6 +489,71 @@ describe("a stake that was given back", () => {
     }
     expect(asked).not.toContain(table.escrowId);
   }, 30_000);
+
+  it("is still reclaimed when abandoned more than 3 days ago, while never-deposited bindings stop polling after 3 days", async () => {
+    const funded = await created();
+    await waitLong();
+    expect(await stateOf(funded)).toBe("ABORTED ABANDONED");
+    // Backdate past the old 3-day SQL cutoff.
+    await world.db.query("UPDATE escrow_bindings SET updated_at = now() - interval '10 days' WHERE match_id = $1", [funded.matchId]);
+    world.chain.mine(360n);
+    await giveBack(funded);
+
+    const unfunded = await awaitDeposit(world);
+    await waitLong();
+    expect(await stateOf(unfunded)).toBe("ABORTED ABANDONED");
+    await world.db.query("UPDATE escrow_bindings SET updated_at = now() - interval '10 days' WHERE match_id = $1", [unfunded.matchId]);
+    await world.worker.reclaim();
+    const { rows } = await world.db.query<{ returned_at: Date | null }>("SELECT returned_at FROM escrow_bindings WHERE match_id = $1", [unfunded.matchId]);
+    expect(rows[0]!.returned_at).not.toBeNull();
+  }, 30_000);
+
+  it("never marks a confirmed deposit returned on a lagging node null read, and pages past >50 sub-minimum bindings", async () => {
+    const confirmed = await created();
+    await waitLong();
+    expect(await stateOf(confirmed)).toBe("ABORTED ABANDONED");
+    await world.db.query("UPDATE escrow_bindings SET updated_at = now() - interval '10 days' WHERE match_id = $1", [confirmed.matchId]);
+    // Simulate a lagging node returning null for an older binding whose create_tx is already confirmed.
+    const realMatch = world.chain.match;
+    world.chain.match = async () => null;
+    try {
+      await world.worker.reclaim();
+    } finally {
+      world.chain.match = realMatch;
+    }
+    const afterLag = await world.db.query<{ returned_at: Date | null }>("SELECT returned_at FROM escrow_bindings WHERE match_id = $1", [confirmed.matchId]);
+    expect(afterLag.rows[0]!.returned_at).toBeNull();
+
+    // Insert 55 older sub-minimum bindings that the relayer declines, before our eligible match.
+    const { rows: [template] } = await world.db.query(
+      "SELECT seek_id, white_session_id, black_session_id, white_account, black_account FROM matches WHERE id = $1",
+      [confirmed.matchId]
+    );
+    const { rows: [binding] } = await world.db.query(
+      "SELECT contract_id, creator_account, opponent_account FROM escrow_bindings WHERE match_id = $1",
+      [confirmed.matchId]
+    );
+    for (let i = 0; i < 55; i++) {
+      const { rows: [m] } = await world.db.query<{ id: string }>(
+        `INSERT INTO matches (seek_id, kind, base_ms, increment_ms, start_fen, white_session_id, black_session_id, white_account, black_account, phase, owner_epoch, white_ms, black_ms)
+         VALUES ($1, 'STAKED', 180000, 0, 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', $2, $3, $4, $5, 'ABORTED', $6, 180000, 180000)
+         RETURNING id`,
+        [template.seek_id, template.white_session_id, template.black_session_id, template.white_account, template.black_account, world.epoch]
+      );
+      const idBytes = Buffer.alloc(32);
+      idBytes.writeUInt32BE(i + 1, 0);
+      await world.db.query(
+        `INSERT INTO escrow_bindings (match_id, contract_id, escrow_match_id, salt, creator_account, opponent_account, creator_side, stake_lux, state, updated_at)
+         VALUES ($1, $2, $3, $3, $4, $5, 'White', 1, 'ABANDONED', now() - interval '20 days' + $6 * interval '1 second')`,
+        [m!.id, binding.contract_id, idBytes, binding.creator_account, binding.opponent_account, i]
+      );
+    }
+    world.chain.mine(360n);
+    // Page 1 (50 sub-minimum rows) + Page 2 (5 sub-minimum + our confirmed binding), then claim + finality.
+    for (let i = 0; i < 8; i++) await world.worker.reclaim();
+    expect(world.chain.matches.get(confirmed.escrowId)!.state).toBe("Claimed");
+    expect(world.chain.lux(confirmed.creator.session.account!)).toBe(10n * DUSK);
+  }, 30_000);
 });
 
 describe("a margin that isn't the contract's", () => {

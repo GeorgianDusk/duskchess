@@ -24,6 +24,8 @@ import {
   markReturned,
   relayedCalls,
   relayedMatches,
+  releaseJob,
+  releaseReport,
   saveJob,
   saveSubmission,
   storeReport,
@@ -48,6 +50,10 @@ const SEARCH_AGAIN = 5n;
 /** A call that failed this often on the chain will fail again, and every time costs gas. */
 const MAX_FAILED_RELAYS = 3;
 const KEEPS_FAILING = "one of its calls keeps failing on the chain";
+/** Stop polling never-deposited abandoned bindings once past any realistic mempool inclusion window. */
+const NEVER_DEPOSITED_CUTOFF_MS = 3 * 24 * 3_600_000;
+/** Maximum abandoned bindings inspected per reclaim tick before advancing the pagination cursor. */
+const RECLAIM_BATCH = 50;
 
 export type WorkerTiming = Readonly<{
   /** The least time a staked result is held back for the engine check. */
@@ -86,6 +92,8 @@ export type WorkerDeps = Readonly<{
   marginVerified: boolean;
   timing?: Partial<WorkerTiming>;
   relayLimits: RelayLimits;
+  /** Aborted when the server starts shutting down so workers stop acquiring leases immediately. */
+  signal?: AbortSignal;
   /** The players see every step, and get each signature as soon as it exists. */
   onProgress(matchId: string): Promise<void>;
 }>;
@@ -124,6 +132,8 @@ export class SettlementWorker {
   readonly #sent = new Map<string, Sent>();
   /** Matches that the gas account doesn't pay for, and why. Only so the log says it once. */
   readonly #unpaid = new Map<string, string>();
+  /** Abandoned matches already observed on chain during this process, never aged out as never-deposited on a lagging node read. */
+  readonly #seenOnChain = new Set<string>();
   /** Matches whose transactions from before a restart were read. */
   readonly #recalled = new Set<string>();
   /** For effects that somebody else's transactions had. */
@@ -136,6 +146,8 @@ export class SettlementWorker {
   #signerProblem: string | null;
   /** Our token may ask how the signer is and may not sign. Its status alone can look fine all the same. */
   #mayNotSign: string | null = null;
+  /** Stable pagination cursor across reclaim ticks so sub-minimum or stuck rows cannot starve later bindings. */
+  #reclaimAfter: { updatedAt: Date; matchId: string } | null = null;
 
   constructor(deps: WorkerDeps) {
     this.#deps = deps;
@@ -182,16 +194,24 @@ export class SettlementWorker {
 
   /** Runs every settlement step that is due once. Returns how many there were. */
   async settleDue(): Promise<number> {
-    const { db, staked, log } = this.#deps;
+    const { db, staked, log, signal } = this.#deps;
     // Every cutoff was counted with the margin. With a wrong one a flagged game could be paid out, or its review cut off.
-    if (!staked || !this.#marginVerified) return 0;
+    if (!staked || !this.#marginVerified || signal?.aborted) return 0;
     let done = 0;
     // Bounded, so one busy job can't keep this loop from ever returning.
-    for (let job = await leaseJob(db, this.#timing.leaseMs); job; job = done < 100 ? await leaseJob(db, this.#timing.leaseMs) : null) {
+    for (
+      let job = await leaseJob(db, this.#timing.leaseMs);
+      job;
+      job = done < 100 && !signal?.aborted ? await leaseJob(db, this.#timing.leaseMs) : null
+    ) {
       done++;
       try {
         await this.#step(job);
       } catch (error) {
+        if (signal?.aborted) {
+          await releaseJob(db, job).catch(() => {});
+          break;
+        }
         log[error instanceof HaltError ? "error" : "warn"]({ err: error, matchId: job.match_id, step: job.step }, "settlement step failed");
         const waitMs = Math.min(60_000, this.#timing.retryMs * 2 ** Math.min(job.attempts, 10));
         await saveJob(db, job, { error: messageOf(error).slice(0, 500), waitMs });
@@ -202,8 +222,8 @@ export class SettlementWorker {
 
   /** Scores the next finished game. False when there is none. */
   async analyzeNext(): Promise<boolean> {
-    const { db, engine, log } = this.#deps;
-    if (!engine) return false;
+    const { db, engine, log, signal } = this.#deps;
+    if (!engine || signal?.aborted) return false;
     const job = await leaseReport(db, this.#timing.leaseMs);
     if (!job) return false;
     const { match_id: matchId, attempts: attempt } = job;
@@ -229,6 +249,10 @@ export class SettlementWorker {
         await storeReport(db, { matchId, attempt, status, engineSha256, params, white, black });
       }
     } catch (error) {
+      if (signal?.aborted) {
+        await releaseReport(db, matchId, attempt).catch(() => {});
+        return true;
+      }
       failure = messageOf(error);
     }
     if (failure) {
@@ -241,13 +265,34 @@ export class SettlementWorker {
 
   /** Sends back whatever is stuck in matches that nobody will play. Anyone could make these calls. */
   async reclaim(): Promise<void> {
-    const { db, staked, log } = this.#deps;
-    if (!staked?.relayer) return;
-    for (const binding of await abandonedBindings(db)) {
+    const { db, staked, log, signal } = this.#deps;
+    if (!staked?.relayer || signal?.aborted) return;
+    let batch = await abandonedBindings(db, staked.chain.contractId, this.#reclaimAfter, RECLAIM_BATCH);
+    if (batch.length === 0 && this.#reclaimAfter !== null) {
+      this.#reclaimAfter = null;
+      batch = await abandonedBindings(db, staked.chain.contractId, null, RECLAIM_BATCH);
+    }
+    let completed = 0;
+    for (const binding of batch) {
+      if (signal?.aborted) break;
+      completed++;
       try {
         const tip = await staked.chain.tip();
         const match = await staked.chain.match(binding.escrow_match_id.toString("hex"));
-        if (!match) continue;
+        if (!match) {
+          // Only bindings with no confirmed creation and never observed on chain can age out as never-deposited;
+          // if `create_tx` is set or the match was already seen on chain, a `null` read means a lagging node.
+          if (
+            binding.create_tx === null &&
+            !this.#seenOnChain.has(binding.match_id) &&
+            this.#deps.clock.wallMs() - binding.updated_at.getTime() > NEVER_DEPOSITED_CUTOFF_MS
+          ) {
+            await markReturned(db, binding.match_id);
+            this.#forget(binding.match_id);
+          }
+          continue;
+        }
+        if (this.#seenOnChain.size < 10_000) this.#seenOnChain.add(binding.match_id);
         if (match.state === "Claimed") {
           // The block that paid it back can still be reverted, and nobody would look at this match again.
           if (!(await this.#isFinal(binding, match, "payout"))) continue;
@@ -260,8 +305,15 @@ export class SettlementWorker {
           await this.#send(binding, { fn: "expire", matchId: binding.escrow_match_id.toString("hex") });
         } else if (match.state !== "Created" && !open(match)) await this.#payOut(binding, match);
       } catch (error) {
+        if (signal?.aborted) break;
         log.warn({ err: error, matchId: binding.match_id }, "couldn't return an abandoned stake");
       }
+    }
+    if (completed === RECLAIM_BATCH) {
+      const last = batch[batch.length - 1]!;
+      this.#reclaimAfter = { updatedAt: last.updated_at, matchId: last.match_id };
+    } else if (!signal?.aborted) {
+      this.#reclaimAfter = null;
     }
   }
 
@@ -611,6 +663,7 @@ export class SettlementWorker {
   #forget(matchId: string): void {
     this.#recalled.delete(matchId);
     this.#unpaid.delete(matchId);
+    this.#seenOnChain.delete(matchId);
     for (const map of [this.#sent, this.#searches]) for (const key of map.keys()) if (key.startsWith(`${matchId}:`)) map.delete(key);
   }
 }

@@ -199,6 +199,46 @@ describe("a match that nobody runs", () => {
     await world.reconcile();
     expect(await phaseOf(world, matchId)).toBe("ABORTED");
   });
+
+  it("restores a committed seek whose reply was lost before lobby publication", async () => {
+    const [owner, watcher, joiner] = await Promise.all([world.client(), world.client(), world.client()]);
+    await owner.send("lobby.subscribe");
+    await watcher.send("lobby.subscribe");
+    await Promise.all([owner, watcher].map((c) => c.on("lobby.snapshot")));
+    loseNextCommit(world);
+    await expect(owner.send("seek.create", CASUAL)).rejects.toThrow("SERVER_RESTARTING");
+    expect((await owner.http("POST", "/api/session")).body.openSeek).toBeNull();
+
+    const fromOwner = owner.mark;
+    const fromWatcher = watcher.mark;
+    await world.reconcile();
+    const { d: upserted } = await watcher.on("lobby.seek.upsert", () => true, fromWatcher);
+    const { d: snap } = await owner.on("lobby.snapshot", (s) => s.openSeek?.seekId === upserted.seekId, fromOwner);
+    expect(snap.openSeek?.seekId).toBe(upserted.seekId);
+    const { matchId } = await joiner.send("seek.join", { seekId: upserted.seekId });
+    expect(matchId).toBeDefined();
+    await joiner.on("match.state", (d) => d.matchId === matchId && d.phase === "LIVE");
+    await joiner.send("match.resign", { matchId: matchId! });
+  });
+
+  it("closes a lost-ack seek when its owner disconnects past the 20 s grace before reconciliation runs", async () => {
+    const [owner, watcher] = await Promise.all([world.client(), world.client()]);
+    await watcher.send("lobby.subscribe");
+    await watcher.on("lobby.snapshot");
+    loseNextCommit(world);
+    await expect(owner.send("seek.create", CASUAL)).rejects.toThrow("SERVER_RESTARTING");
+    await owner.leave();
+    // Disconnect grace expires before reconcile() restores the lost-ack seek into memory.
+    await world.clock.advance(21_000);
+    const from = watcher.mark;
+    await world.reconcile();
+    expect(watcher.log.slice(from).filter((m) => m.t === "lobby.seek.upsert")).toEqual([]);
+    const { rows } = await world.db.query<{ status: string }>(
+      "SELECT status FROM lobby_seeks k JOIN sessions s ON s.id = k.creator_session_id WHERE s.handle = $1",
+      [owner.session.handle]
+    );
+    expect(rows).toEqual([{ status: "CANCELLED" }]);
+  });
 });
 
 describe("a node that hangs", () => {
@@ -313,6 +353,7 @@ describe("a start without a node", () => {
     world.chain.mine();
     await world.coordinator!.poll();
     await table.creator.on("match.state", (d) => d.phase === "LIVE");
+    await play(table.creator, table.opponent, table.matchId, "e2e4");
     await world.stop();
     world.chain.down = true;
     world.chain.outageMarginBlocks = 1_455n;
@@ -377,6 +418,45 @@ describe("a start without a node", () => {
     try {
       const row = (await next.db.query<{ phase: string; result: number; termination: number }>("SELECT phase, result, termination FROM matches WHERE id = $1", [table.matchId])).rows[0]!;
       expect(row).toEqual({ phase: "ENDED", result: 4, termination: 13 });
+    } finally {
+      await next.stop();
+      await world.end();
+    }
+  }, 30_000);
+
+  it.each([false, true])("keeps a zero-ply staked match unstarted during a node outage until reconciliation checks the chain (expired=%s)", async (expired) => {
+    const world = await createWorld();
+    const table = await awaitDeposit(world);
+    await deposit(world, table);
+    world.chain.mine();
+    await world.coordinator!.poll();
+    world.chain.join(table.opponent.session.account!, table.escrowId);
+    world.chain.mine();
+    await world.coordinator!.poll();
+    await table.creator.on("match.state", (d) => d.phase === "LIVE");
+    await world.stop();
+    world.chain.down = true;
+    const next = await startAgain(world);
+    try {
+      await next.app.listen({ host: "127.0.0.1", port: 0 });
+      const white = Object.assign(new Client(next.app.listeningOrigin, table.creator.ip), { cookie: table.creator.cookie });
+      const black = Object.assign(new Client(next.app.listeningOrigin, table.opponent.ip), { cookie: table.opponent.cookie });
+      await Promise.all([white.connect(), black.connect()]);
+      // Node is down, so the zero-ply staked game shows pausedByServer and refuses moves with SERVER_RESTARTING.
+      const pendingState = await view(white, table.matchId);
+      expect(pendingState).toMatchObject({ phase: "LIVE", pausedByServer: true });
+      await expect(white.move(table.matchId, 1, "e2e4")).rejects.toThrow("SERVER_RESTARTING");
+      if (expired) world.chain.height = world.chain.matches.get(table.escrowId)!.settlementDeadline + 5n;
+      world.chain.down = false;
+      await next.reconcile();
+      if (expired) {
+        const { d } = await white.on("match.state", (s) => s.end !== null);
+        expect(d.end).toMatchObject({ result: 4, termination: T.SERVER_ABORT });
+      } else {
+        await white.on("match.state", (s) => s.phase === "LIVE" && !s.pausedByServer);
+        await white.move(table.matchId, 1, "e2e4");
+        await white.send("match.resign", { matchId: table.matchId });
+      }
     } finally {
       await next.stop();
       await world.end();

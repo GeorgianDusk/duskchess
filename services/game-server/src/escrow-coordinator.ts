@@ -203,17 +203,22 @@ export class EscrowCoordinator {
   }
 
   /**
-   * Starts a game that the database already calls live, although nobody heard so when it was stored. Time has passed since
-   * the deposits were checked, so the chain is asked again. If there is no time left to settle a result, or no stake any
-   * more, nobody plays: the game ends without one, and both players are free.
+   * Starts or recovers a zero-ply staked game that the database already calls live. Time has passed since
+   * the deposits were checked, so the chain is asked again. If the node cannot be reached, this throws so
+   * reconciliation retries later while the game stays unstarted. If there is no time left to settle a result,
+   * or no stake any more, nobody plays: the game ends without one, and both players are free.
    */
-  async startLive(matchId: string): Promise<void> {
+  async startLive(
+    matchId: string,
+    recover?: Readonly<{ downMs: number; deferTimer?: boolean }>
+  ): Promise<void> {
     const { matches } = this.#deps;
     if (matches.has(matchId)) return;
     const playable = await this.checkLivePlayable(matchId);
     if (playable === null) throw new Error(`couldn't verify escrow for match ${matchId}`);
-    if (playable) return matches.start(matchId);
-    await matches.abort(matchId);
+    if (!playable) return matches.abort(matchId);
+    if (recover) return matches.adopt(matchId, recover.downMs, { deferTimer: recover.deferTimer });
+    return matches.start(matchId);
   }
 
   /** Looks at every match that waits for a deposit. */
@@ -282,8 +287,9 @@ export class EscrowCoordinator {
   async #missed(row: FullMatch, missing: readonly Color[]): Promise<void> {
     this.#endCheck(row.id);
     for (const color of missing) this.#deps.cooldowns.miss(await this.#keys(row, color));
-    // Without its creator a table has nobody at it. Without the opponent it can go on waiting.
-    await this.#abort(row, missing.includes(creatorColor(row)) ? "CLOSE" : "REOPEN");
+    // Without its creator (or once their disconnect grace expired) a table has nobody at it.
+    const seek = missing.includes(creatorColor(row)) || !this.#deps.hub.isPresent(row.creator_session_id) ? "CLOSE" : "REOPEN";
+    await this.#abort(row, seek);
   }
 
   async #keys(row: FullMatch, color: Color): Promise<string[]> {
@@ -337,7 +343,9 @@ export class EscrowCoordinator {
           return await refuse("ESCROW_FULL", [creator, opponent], "CLOSE");
         }
         if (creatorLux < stake + GAS_RESERVE_LUX) return await refuse("BALANCE_LOW", [creator], "CLOSE");
-        if (opponentLux < stake + GAS_RESERVE_LUX) return await refuse("BALANCE_LOW", [opponent], "REOPEN");
+        if (opponentLux < stake + GAS_RESERVE_LUX) {
+          return await refuse("BALANCE_LOW", [opponent], this.#deps.hub.isPresent(row.creator_session_id) ? "REOPEN" : "CLOSE");
+        }
       } catch (error) {
         // If the chain can't be read, nobody may be asked to pay into it.
         log.warn({ err: error, matchId: row.id }, "the pre-flight check couldn't read the chain");

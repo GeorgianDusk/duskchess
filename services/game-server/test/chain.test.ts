@@ -376,6 +376,11 @@ describe("the programs beside the server", () => {
     await expect(engine.health()).rejects.toThrow(/503/);
     answer = () => [200, {}];
     await engine.health();
+
+    const controller = new AbortController();
+    const cancellable = engineClient(url, null, controller.signal);
+    controller.abort();
+    await expect(cancellable.health()).rejects.toThrow();
   });
 
   it("shows the engine worker its token with every question, and none if there isn't one", async () => {

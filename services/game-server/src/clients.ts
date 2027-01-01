@@ -11,6 +11,7 @@ const signerStatus = z.object({
   refereePk: z.string(),
   contractId: z.string().regex(/^[0-9a-f]{64}$/),
   journalEntries: z.int().nonnegative(),
+  journalHead: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   nodeTip: z.int().nonnegative(),
   /** What our token may do. A token for monitoring can ask how the signer is, and sign nothing. */
   role: z.enum(["signer", "status"]).optional(),
@@ -34,13 +35,16 @@ export class SignerError extends Error {
   }
 }
 
-export function signerClient(url: string, token: string): Signer {
+const timeoutSignal = (ms: number, signal?: AbortSignal): AbortSignal =>
+  signal ? AbortSignal.any([AbortSignal.timeout(ms), signal]) : AbortSignal.timeout(ms);
+
+export function signerClient(url: string, token: string, signal?: AbortSignal): Signer {
   const call = async (path: string, body?: object): Promise<unknown> => {
     const reply = await fetch(new URL(path, url), {
       method: body ? "POST" : "GET",
       headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(45_000),
+      signal: timeoutSignal(45_000, signal),
       redirect: "error",
     });
     if (!reply.ok) throw new SignerError(reply.status);
@@ -60,7 +64,7 @@ export type Engine = Readonly<{
   health(): Promise<void>;
 }>;
 
-export function engineClient(url: string, token: string | null = null): Engine {
+export function engineClient(url: string, token: string | null = null, signal?: AbortSignal): Engine {
   const auth: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
   return {
     async analyze(request) {
@@ -69,14 +73,14 @@ export function engineClient(url: string, token: string | null = null): Engine {
         headers: { ...auth, "content-type": "application/json" },
         body: JSON.stringify(request),
         // Longer than the worker's own limit, so normally the worker gives up first and says why.
-        signal: AbortSignal.timeout(120_000),
+        signal: timeoutSignal(120_000, signal),
         redirect: "error",
       });
       if (!reply.ok) throw new Error(`the engine worker answered ${reply.status}`);
       return analyzeResponse.parse(await reply.json());
     },
     async health() {
-      const reply = await fetch(new URL("/healthz", url), { headers: auth, signal: AbortSignal.timeout(15_000), redirect: "error" });
+      const reply = await fetch(new URL("/healthz", url), { headers: auth, signal: timeoutSignal(15_000, signal), redirect: "error" });
       if (!reply.ok) throw new Error(`the engine worker answered ${reply.status}`);
     },
   };
@@ -102,9 +106,13 @@ const submitted = z.object({
 /** Arguments in front of the helper's own, for a build that needs a launcher such as `wsl`. */
 export type HelperCommand = Readonly<{ bin: string; args: readonly string[] }>;
 
-function runHelper({ bin, args: launch }: HelperCommand, args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+function runHelper(
+  { bin, args: launch }: HelperCommand,
+  args: readonly string[],
+  signal?: AbortSignal
+): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    execFile(bin, [...launch, ...args], { timeout: 60_000, windowsHide: true, maxBuffer: 64 * 1024 }, (error, stdout, stderr) => {
+    execFile(bin, [...launch, ...args], { timeout: 60_000, windowsHide: true, maxBuffer: 64 * 1024, ...(signal ? { signal } : {}) }, (error, stdout, stderr) => {
       if (error && typeof error.code !== "number") return reject(error);
       resolve({ code: error ? Number(error.code) : 0, stdout, stderr });
     });
@@ -127,7 +135,7 @@ export const helperVerifier = (helper: HelperCommand): SignatureVerifier => {
   };
 };
 
-export function helperRelayer(helper: HelperCommand, nodeUrl: string, chain: Pick<Chain, "contractId" | "encode">): Relayer {
+export function helperRelayer(helper: HelperCommand, nodeUrl: string, chain: Pick<Chain, "contractId" | "encode">, signal?: AbortSignal): Relayer {
   // One at a time, so two transactions can't take the same nonce.
   const queue = new Mutex();
   // The node counts only what is in a block, so it offers the nonce of a transaction that is still waiting once more.
@@ -139,10 +147,13 @@ export function helperRelayer(helper: HelperCommand, nodeUrl: string, chain: Pic
     taken,
     submit: (call, { lost = false } = {}) =>
       queue.run(async () => {
+        if (signal?.aborted) throw new Error("relayer shutting down");
         // A lost transaction leaves its nonce unused, and everything after it would wait for that one forever. So this
         // one takes whatever the node says is next.
         const minNonce = lost ? 0n : nextMinNonce;
         const argsHex = await chain.encode(call);
+        // Once a transaction submission starts, let `chain-helper` finish (bounded by its 60 s timeout)
+        // rather than killing it mid-broadcast and losing the tx hash and nonce.
         const { code, stdout, stderr } = await runHelper(helper, [
           "submit",
           "--node-url",

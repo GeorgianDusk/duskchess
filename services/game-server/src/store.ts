@@ -2,7 +2,7 @@
 import { validateHandle, type AvatarId, type ErrorCode } from "@duskchess/protocol";
 import { randomBytes, randomInt } from "node:crypto";
 import { transaction, uniqueViolation, within, type Db, type Queryable, type Tx } from "./db.ts";
-import { STANDARD_FEN, type Color, type GameEnd, type PreparedMove } from "./rules.ts";
+import { MAX_OUTAGE_MS, STANDARD_FEN, type Color, type GameEnd, type PreparedMove } from "./rules.ts";
 
 /** Rolls the transaction back and answers the client with this code. */
 export class Refused extends Error {
@@ -70,6 +70,7 @@ export type MatchRow = {
   created_at: Date;
   white_draw_offers: number;
   black_draw_offers: number;
+  outage_abort: boolean;
 };
 export type FullMatch = MatchRow & {
   white_handle: string;
@@ -103,6 +104,7 @@ export type BindingRow = {
   state: "AWAITING_CREATE" | "AWAITING_JOIN" | "FUNDED" | "ABANDONED";
   funded_height: string | null;
   settlement_deadline: string | null;
+  updated_at: Date;
 };
 export type JobStep = "SIGN_VERIFY" | "SUBMIT_VERIFY" | "HOLD" | "SIGN_SETTLE" | "SUBMIT_SETTLE" | "PAYOUT" | "DONE" | "EXPIRED";
 export type JobRow = {
@@ -136,16 +138,27 @@ const all = async <R extends object>(db: Queryable, sql: string, params: unknown
 // ---------------------------------------------------------------- ownership
 
 /** Raises the epoch and takes over every running game. `downMs` is how long no server was alive. */
-export const takeOver = (db: Db): Promise<{ epoch: bigint; downMs: number }> =>
+export const takeOver = (db: Db, maxOutageMs = MAX_OUTAGE_MS): Promise<{ epoch: bigint; downMs: number }> =>
   transaction(db, async (tx) => {
     const epoch = BigInt((await one<{ epoch: string }>(tx, "UPDATE server_epoch SET epoch = epoch + 1 RETURNING epoch"))!.epoch);
-    await tx.query("UPDATE matches SET owner_epoch = $1 WHERE phase IN ('READY_CHECK','FUNDING','LIVE')", [epoch]);
     const beat = await one<{ down: string }>(
       tx,
       "SELECT GREATEST(0, EXTRACT(EPOCH FROM clock_timestamp() - alive_at) * 1000)::bigint AS down FROM server_heartbeat"
     );
-    await tx.query("UPDATE server_heartbeat SET epoch = $1, alive_at = clock_timestamp()", [epoch]);
-    return { epoch, downMs: Number(beat!.down) };
+    const downMs = Number(beat!.down);
+    // Persist the prolonged-outage abort decision atomically with ownership transfer so a failed startup
+    // cannot erase evidence of an outage longer than `maxOutageMs` for the next process.
+    await tx.query(
+      `UPDATE matches
+          SET owner_epoch = $1,
+              outage_abort = outage_abort OR (phase = 'LIVE' AND $2::bigint > $3::bigint)
+        WHERE phase IN ('READY_CHECK','FUNDING','LIVE')`,
+      [epoch, downMs, maxOutageMs]
+    );
+    // Transfer epoch ownership without advancing `alive_at` until the new process actually listens,
+    // so repeated short failed boots still accumulate downtime past `maxOutageMs`.
+    await tx.query("UPDATE server_heartbeat SET epoch = $1", [epoch]);
+    return { epoch, downMs };
   });
 
 /** False when another process has taken over. Gives up early, because this is how an outage is noticed. */
@@ -406,6 +419,16 @@ export const cancelSeek = (db: Db, seekId: string, sessionId: string): Promise<{
     [seekId, sessionId]
   );
 
+/** Closes every open non-pinned table of `sessionId` directly in PostgreSQL, including any whose create reply was lost. */
+export const cancelSeeksForSession = (db: Db, sessionId: string): Promise<{ id: string; version: number }[]> =>
+  all(
+    db,
+    `UPDATE lobby_seeks SET status = 'CANCELLED', version = version + 1
+      WHERE creator_session_id = $1 AND status = 'OPEN' AND NOT pinned
+      RETURNING id, version`,
+    [sessionId]
+  );
+
 /** Closes tables that ran out of time. Skips any row a claim is holding, so it never waits. */
 export const expireSeeks = (db: Db): Promise<{ id: string; version: number }[]> =>
   all(
@@ -528,10 +551,10 @@ export const unfinishedMatches = (db: Db): Promise<FullMatch[]> =>
  * This process's matches that somebody has to be running. A ready-check counts once its time is up: before that, the
  * answer to the claim may still be on its way here.
  */
-export const runnableMatches = (db: Db, epoch: bigint): Promise<Pick<MatchRow, "id" | "kind" | "phase" | "ply">[]> =>
+export const runnableMatches = (db: Db, epoch: bigint): Promise<Pick<MatchRow, "id" | "kind" | "phase" | "ply" | "outage_abort">[]> =>
   all(
     db,
-    `SELECT id, kind, phase, ply FROM matches
+    `SELECT id, kind, phase, ply, outage_abort FROM matches
       WHERE owner_epoch = $1 AND (phase IN ('FUNDING','LIVE') OR (phase = 'READY_CHECK' AND ready_deadline < clock_timestamp()))
       ORDER BY created_at`,
     [epoch]
@@ -812,11 +835,21 @@ export const markFunded = (
     return true;
   });
 
-/** Matches nobody will play, whose stakes may still have to go back to their owners. */
-export const abandonedBindings = (db: Db): Promise<BindingRow[]> =>
+/** Matches nobody will play on the active contract, paged stably so sub-minimum or stuck rows cannot starve later ones. */
+export const abandonedBindings = (
+  db: Db,
+  contractId: string,
+  after: Readonly<{ updatedAt: Date; matchId: string }> | null = null,
+  limit = 50
+): Promise<BindingRow[]> =>
   all(
     db,
-    "SELECT * FROM escrow_bindings WHERE state = 'ABANDONED' AND returned_at IS NULL AND updated_at > now() - interval '3 days' ORDER BY updated_at"
+    `SELECT * FROM escrow_bindings
+      WHERE state = 'ABANDONED' AND returned_at IS NULL AND contract_id = $1
+        AND ($2::timestamptz IS NULL OR (updated_at, match_id) > ($2, $3::uuid))
+      ORDER BY updated_at, match_id
+      LIMIT $4`,
+    [Buffer.from(contractId, "hex"), after?.updatedAt ?? null, after?.matchId ?? null, limit]
   );
 
 /** Everything is back with its owners for good, so this match needs no more looking at. */
@@ -869,6 +902,17 @@ export async function storeReport(db: Db, r: StoredReport): Promise<boolean> {
       r.white ? JSON.stringify(r.white) : null,
       r.black ? JSON.stringify(r.black) : null,
     ]
+  );
+  return rowCount === 1;
+}
+
+/** Gives back a report lease interrupted by shutdown without consuming a retry attempt. */
+export async function releaseReport(db: Db, matchId: string, attempt: number): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `UPDATE anticheat_reports
+        SET status = 'QUEUED', attempts = GREATEST(0, attempts - 1), lease_until = NULL
+      WHERE match_id = $1 AND status = 'RUNNING' AND attempts = $2`,
+    [matchId, attempt]
   );
   return rowCount === 1;
 }
@@ -930,6 +974,15 @@ export const leaseJob = (db: Db, leaseMs: number): Promise<JobRow | null> =>
       RETURNING *`,
     [leaseMs]
   );
+
+/** Gives back a settlement lease interrupted by shutdown so the replacement process picks it up immediately. */
+export async function releaseJob(db: Queryable, job: JobRow): Promise<boolean> {
+  const { rowCount } = await db.query(
+    "UPDATE settlement_jobs SET lease_until = NULL, updated_at = now() WHERE match_id = $1 AND lease_until = $2",
+    [job.match_id, job.lease_until]
+  );
+  return rowCount === 1;
+}
 
 export type JobChange = Readonly<{
   step?: JobStep;
