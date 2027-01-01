@@ -115,7 +115,7 @@ export const matchView = z.strictObject({
   moves: z.array(z.strictObject({ uci: z.string(), san: z.string(), elapsedMs: ms })),
   /** What was left when the message was sent. `running` is null while no clock is charged: plies 1 and 2, and pauses. */
   clocks,
-  /** What was left of the 20 s for a first move when the message was sent. Only while ply 1 or 2 is due. */
+  /** What was left of the 60 s (`FIRST_MOVE_MS`) for a first move when the message was sent. Only while ply 1 or 2 is due. */
   firstMoveLeftMs: ms.nullish(),
   drawOffer: color.nullable(),
   opponentOnline: z.boolean(),
