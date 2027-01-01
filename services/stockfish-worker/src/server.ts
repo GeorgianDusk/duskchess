@@ -71,7 +71,19 @@ export function buildWorker(config: WorkerConfig, options: { logger?: boolean } 
       signal.throwIfAborted();
       engine = await UciEngine.start(config.engine, signal);
       const running = engine;
-      const { white, black } = await analyzeGame(game, (...args) => running.search(...args), config);
+      let sawPv = false;
+      const { white, black } = await analyzeGame(
+        game,
+        async (...args) => {
+          const lines = await running.search(...args);
+          if (lines.length > 0) sawPv = true;
+          return lines;
+        },
+        config
+      );
+      if (sawPv && !stopping.signal.aborted) {
+        probe = { at: performance.now(), result: Promise.resolve({ ok: true, engine: running.name, error: null }) };
+      }
       const each = [white.status, black.status];
       const status = each.includes("FLAGGED") ? "FLAGGED" : each.includes("INSUFFICIENT_DATA") ? "INSUFFICIENT_DATA" : "CLEAR";
       return { ...base(), status, white, black, error: null };
@@ -103,7 +115,8 @@ export function buildWorker(config: WorkerConfig, options: { logger?: boolean } 
   }
 
   const health = (): Promise<Health> => {
-    if (probe && performance.now() - probe.at <= PROBE_TTL_MS) return probe.result;
+    const ttl = waiting > 0 ? Math.max(PROBE_TTL_MS, config.timeoutMs) : PROBE_TTL_MS;
+    if (probe && performance.now() - probe.at <= ttl) return probe.result;
     const mine = {
       at: performance.now(),
       // Only good news is worth remembering.

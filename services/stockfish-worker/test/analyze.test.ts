@@ -2,7 +2,7 @@ import type { AnalyzeRequest } from "@duskchess/protocol/engine";
 import { describe, expect, it } from "vitest";
 import { analyzeGame, BadGameError, checkGame, spread, timeEntropy, type AnalysisOptions, type Search } from "../src/analyze.ts";
 import { loadConfig, type Thresholds } from "../src/config.ts";
-import { parseInfo, type Line } from "../src/engine.ts";
+import { collectInfoLines, parseInfo, selectLines, type Line } from "../src/engine.ts";
 import { GAME, toUci } from "./games.ts";
 
 const thresholds: Thresholds = loadConfig({}).thresholds;
@@ -120,11 +120,27 @@ describe("signals", () => {
     }
   });
 
-  it("scores a move outside the top three with a search of that move alone", async () => {
+  it("scores a move outside the top three with a symmetric single-move search budget", async () => {
     const { search, asked } = engine(false);
     const { white } = await analyze(GAME, search, options);
     expect(white).toMatchObject({ acpl: 100, top1Rate: 0, top3Rate: 0 });
-    expect(asked.filter((a) => a.only).every((a) => a.only === GAME.moves[a.ply - 1]!.uci && a.nodes === 1_000)).toBe(true);
+    expect(asked.filter((a) => a.only).every((a) => a.only === GAME.moves[a.ply - 1]!.uci && a.nodes === 334)).toBe(true);
+  });
+
+  it("computes timing entropy only from scored non-decided positions", async () => {
+    // Steady 3 s timing while the game is still undecided, then wildly varied times after ±600 cp.
+    const padded: AnalyzeRequest = {
+      ...GAME,
+      moves: GAME.moves.map((m, i) => ({
+        ...m,
+        elapsedMs: i + 1 >= 60 ? [0, 1_000, 3_000, 7_000, 15_000, 35_000][i % 6]! : 3_000,
+      })),
+    };
+    const decidedLate = engine(true, (line, ply) => (ply >= 60 ? { ...line, cp: 800 } : line)).search;
+    const { white, black } = await analyze(padded, decidedLate, options);
+    expect([white.status, black.status]).toEqual(["FLAGGED", "FLAGGED"]);
+    expect(white.timeEntropy).toBe(0);
+    expect(white.timedMoves).toBe(white.positions);
   });
 
   it("caps one blunder at 500 and never counts a gain", async () => {
@@ -173,12 +189,79 @@ describe("signals", () => {
 });
 
 it("reads real info lines and nothing else", () => {
-  expect(parseInfo("info depth 15 seldepth 22 multipv 2 score cp -31 nodes 200123 nps 1 hashfull 5 tbhits 0 time 9 pv e7e5 g1f3")).toEqual({ rank: 2, cp: -31, uci: "e7e5" });
-  expect(parseInfo("info depth 5 seldepth 5 multipv 1 score mate 3 nodes 9 pv a7a8q b8c7")).toEqual({ rank: 1, cp: 99_997, uci: "a7a8q" });
-  expect(parseInfo("info depth 5 seldepth 5 multipv 1 score mate -2 nodes 9 pv h7h6")).toMatchObject({ cp: -99_998 });
+  expect(parseInfo("info depth 15 seldepth 22 multipv 2 score cp -31 nodes 200123 nps 1 hashfull 5 tbhits 0 time 9 pv e7e5 g1f3")).toEqual({ depth: 15, rank: 2, cp: -31, uci: "e7e5" });
+  expect(parseInfo("info depth 5 seldepth 5 multipv 1 score mate 3 nodes 9 pv a7a8q b8c7")).toEqual({ depth: 5, rank: 1, cp: 99_997, uci: "a7a8q" });
+  expect(parseInfo("info depth 5 seldepth 5 multipv 1 score mate -2 nodes 9 pv h7h6")).toMatchObject({ depth: 5, cp: -99_998 });
   expect(parseInfo("info depth 9 multipv 1 score cp 12 upperbound nodes 9 pv e2e4")).toBeNull();
   expect(parseInfo("info depth 9 currmove e2e4 currmovenumber 1")).toBeNull();
   expect(parseInfo("info string NNUE evaluation using nn-5af11540bbfe.nnue")).toBeNull();
+});
+
+it("prefers the highest complete MultiPV depth over a partial higher depth", () => {
+  const byDepth = new Map([
+    [
+      13,
+      new Map([
+        [1, { uci: "b1c3", cp: 40 }],
+        [2, { uci: "g1f3", cp: 35 }],
+        [3, { uci: "d2d4", cp: 20 }],
+      ]),
+    ],
+    // Node budget ran out after depth 14 swapped the top move, before multipv 2 and 3 printed.
+    [14, new Map([[1, { uci: "g1f3", cp: 45 }]])],
+  ]);
+  expect(selectLines(byDepth, 3)).toEqual([
+    { uci: "b1c3", cp: 40 },
+    { uci: "g1f3", cp: 35 },
+    { uci: "d2d4", cp: 20 },
+  ]);
+  // A position with only two legal moves returns its highest two-line depth.
+  const narrow = new Map([
+    [10, new Map([[1, { uci: "e1f1", cp: -10 }], [2, { uci: "e1d1", cp: -50 }]])],
+    [11, new Map([[1, { uci: "e1f1", cp: -12 }]])],
+  ]);
+  expect(selectLines(narrow, 3)).toEqual([
+    { uci: "e1f1", cp: -10 },
+    { uci: "e1d1", cp: -50 },
+  ]);
+  // Fallback prefers a depth with rank 1 rather than promoting rank 2 to best move.
+  const partialRanks = new Map([
+    [10, new Map([[1, { uci: "e2e4", cp: 25 }]])],
+    [11, new Map([[2, { uci: "d2d4", cp: 10 }], [3, { uci: "c2c4", cp: 5 }]])],
+  ]);
+  expect(selectLines(partialRanks, 3)).toEqual([{ uci: "e2e4", cp: 25 }]);
+});
+
+it("ignores Stockfish output_pv depth-1 carry-over lines after a deeper depth begins", () => {
+  const stream = [
+    "info depth 13 multipv 1 score cp 40 nodes 10000 pv b1c3",
+    "info depth 13 multipv 2 score cp 35 nodes 10000 pv g1f3",
+    "info depth 13 multipv 3 score cp 20 nodes 10000 pv d2d4",
+    // Depth 14 starts and promotes g1f3; Stockfish prints un-updated ranks 2..3 at depth 13.
+    "info depth 14 multipv 1 score cp 45 nodes 18000 pv g1f3",
+    "info depth 13 multipv 2 score cp 40 nodes 18000 pv b1c3",
+    "info depth 13 multipv 3 score cp 20 nodes 18000 pv d2d4",
+  ];
+  expect(collectInfoLines(stream, 3)).toEqual([
+    { uci: "b1c3", cp: 40 },
+    { uci: "g1f3", cp: 35 },
+    { uci: "d2d4", cp: 20 },
+  ]);
+  // Same protection when depth 14 only emits an aspiration lowerbound before depth 13 carry-over lines.
+  const boundStream = [
+    "info string NNUE using depth 99 fallback",
+    "info depth 13 multipv 1 score cp 40 nodes 10000 pv b1c3",
+    "info depth 13 multipv 2 score cp 35 nodes 10000 pv g1f3",
+    "info depth 13 multipv 3 score cp 20 nodes 10000 pv d2d4",
+    "info depth 14 multipv 1 score cp 55 lowerbound nodes 18000 pv g1f3",
+    "info depth 13 multipv 2 score cp 40 nodes 18000 pv b1c3",
+    "info depth 13 multipv 3 score cp 20 nodes 18000 pv d2d4",
+  ];
+  expect(collectInfoLines(boundStream, 3)).toEqual([
+    { uci: "b1c3", cp: 40 },
+    { uci: "g1f3", cp: 35 },
+    { uci: "d2d4", cp: 20 },
+  ]);
 });
 
 describe("configuration", () => {

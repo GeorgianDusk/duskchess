@@ -10,14 +10,82 @@ export type SearchOptions = Readonly<{ nodes: number; multiPv: number; only?: st
 
 const MATE = 100_000;
 
-/** The move and score of one `info` line, or null for anything that isn't a finished score. */
-export function parseInfo(line: string): (Line & { rank: number }) | null {
+/** The move, depth and score of one `info` line, or null for anything that isn't a finished score. */
+export function parseInfo(line: string): (Line & { depth: number; rank: number }) | null {
   if (!line.startsWith("info ") || /\b(?:lower|upper)bound\b/.test(line)) return null;
-  const found = /\bmultipv (\d+) .*?\bscore (cp|mate) (-?\d+)\b.*?\bpv ([a-h][1-8][a-h][1-8][qrbn]?)\b/.exec(line);
+  const found = /\bdepth (\d+)\b.*?\bmultipv (\d+) .*?\bscore (cp|mate) (-?\d+)\b.*?\bpv ([a-h][1-8][a-h][1-8][qrbn]?)\b/.exec(line);
   if (!found) return null;
-  const score = Number(found[3]);
-  const cp = found[2] === "cp" ? score : score > 0 ? MATE - score : -MATE - score;
-  return { rank: Number(found[1]), cp, uci: found[4]! };
+  const score = Number(found[4]);
+  const cp = found[3] === "cp" ? score : score > 0 ? MATE - score : -MATE - score;
+  return { depth: Number(found[1]), rank: Number(found[2]), cp, uci: found[5]! };
+}
+
+/** Extract `depth N` from any UCI `info` line, including bound lines that `parseInfo` ignores. */
+const infoDepth = (line: string): number | null => {
+  if (!line.startsWith("info ") || line.startsWith("info string ")) return null;
+  const found = /\bdepth (\d+)\b/.exec(line);
+  return found ? Number(found[1]) : null;
+};
+
+/**
+ * Collects exact MultiPV lines from a UCI search stream, ignoring `depth - 1` carry-over lines emitted by
+ * Stockfish's `output_pv` when a fixed-node search stops mid-iteration after starting a deeper depth.
+ */
+export function collectInfoLines(lines: Iterable<string>, wanted: number): Line[] {
+  const byDepth = new Map<number, Map<number, Line>>();
+  let maxDepth = 0;
+  for (const raw of lines) {
+    const line = raw.trim();
+    const depth = infoDepth(line);
+    if (depth !== null && depth > maxDepth) maxDepth = depth;
+    const info = parseInfo(line);
+    if (!info || info.depth < maxDepth) continue;
+    let atDepth = byDepth.get(info.depth);
+    if (!atDepth) {
+      atDepth = new Map<number, Line>();
+      byDepth.set(info.depth, atDepth);
+    }
+    atDepth.set(info.rank, { uci: info.uci, cp: info.cp });
+  }
+  return selectLines(byDepth, wanted);
+}
+
+/**
+ * Picks the highest search depth that completed every ranked line up to the best distinct width seen (capped at `wanted`).
+ * Stopping at a fixed node budget often cuts off mid-iteration after `multipv 1`; mixing that with lower-depth
+ * `multipv 2..k` can duplicate moves or drop the real runner-up.
+ */
+export function selectLines(byDepth: ReadonlyMap<number, ReadonlyMap<number, Line>>, wanted: number): Line[] {
+  if (byDepth.size === 0 || wanted <= 0) return [];
+  const depths = [...byDepth.keys()].sort((a, b) => b - a);
+  const ordered = (map: ReadonlyMap<number, Line>): Line[] => {
+    const seen = new Set<string>();
+    const out: Line[] = [];
+    for (const [, line] of [...map].sort(([a], [b]) => a - b)) {
+      if (seen.has(line.uci)) continue;
+      seen.add(line.uci);
+      out.push(line);
+      if (out.length === wanted) break;
+    }
+    return out;
+  };
+  const target = Math.min(wanted, Math.max(...depths.map((d) => ordered(byDepth.get(d)!).length)));
+  if (target === 0) return [];
+  for (const depth of depths) {
+    const map = byDepth.get(depth)!;
+    let complete = true;
+    for (let rank = 1; rank <= target; rank++) {
+      if (!map.has(rank)) {
+        complete = false;
+        break;
+      }
+    }
+    if (!complete) continue;
+    const lines = ordered(map);
+    if (lines.length >= target) return lines;
+  }
+  const fallback = depths.find((d) => byDepth.get(d)!.has(1)) ?? depths[0]!;
+  return ordered(byDepth.get(fallback)!);
 }
 
 /** What Windows needs to start a program, and what `wsl` needs to find its Linux. */
@@ -101,13 +169,23 @@ export class UciEngine {
       this.#send(`setoption name MultiPV value ${options.multiPv}`);
     }
     this.#send(`position fen ${startFen}${moves.length ? ` moves ${moves.join(" ")}` : ""}`);
-    const ranked = new Map<number, Line>();
+    const byDepth = new Map<number, Map<number, Line>>();
+    let maxDepth = 0;
     await this.#ask(`go nodes ${options.nodes}${options.only ? ` searchmoves ${options.only}` : ""}`, (line) => {
+      const depth = infoDepth(line);
+      if (depth !== null && depth > maxDepth) maxDepth = depth;
       const info = parseInfo(line);
-      if (info) ranked.set(info.rank, { uci: info.uci, cp: info.cp });
+      if (info && info.depth >= maxDepth) {
+        let atDepth = byDepth.get(info.depth);
+        if (!atDepth) {
+          atDepth = new Map<number, Line>();
+          byDepth.set(info.depth, atDepth);
+        }
+        atDepth.set(info.rank, { uci: info.uci, cp: info.cp });
+      }
       return line.startsWith("bestmove ");
     });
-    return [...ranked].sort(([a], [b]) => a - b).map(([, line]) => line);
+    return selectLines(byDepth, options.only ? 1 : options.multiPv);
   }
 
   /** Asks it to quit, then kills it if it hasn't gone within a second. */
