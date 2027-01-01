@@ -9,6 +9,10 @@ fail() { printf 'Cloudflare ranges left unchanged: %s\n' "$*" >&2; exit 1; }
 
 (( EUID == 0 )) || fail 'run as root'
 env_file=/etc/duskchess/caddy.env
+lock_file=/etc/duskchess/.caddy.env.lock
+# Serialize overlapping weekly timer and deployment refreshes across read, swap, reload, and rollback.
+exec 9>"$lock_file"
+flock 9 || fail 'cannot lock caddy.env update'
 domain=${1:-}
 if [[ -z $domain && -f $env_file ]]; then domain=$(sed -n 's/^GAME_DOMAIN=//p' "$env_file"); fi
 [[ $domain =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]{2,63}$ ]] || fail 'missing or invalid GAME_DOMAIN'
@@ -34,7 +38,21 @@ add_ranges https://www.cloudflare.com/ips-v4 '^[0-9]{1,3}(\.[0-9]{1,3}){3}/[1-9]
 add_ranges https://www.cloudflare.com/ips-v6 '^[0-9a-f:]*:[0-9a-f:]*/[1-9][0-9]{0,2}$' 20 128 3
 
 new=$(mktemp /etc/duskchess/.caddy.env.XXXXXX)
-trap 'rm -f -- "$new"' EXIT
+prev=''
+rollback_needed=0
+cleanup() {
+    if (( rollback_needed )); then
+        if [[ -n $prev && -f $prev ]]; then
+            mv -T -- "$prev" "$env_file" || true
+            prev=''
+        else
+            rm -f -- "$env_file" || true
+        fi
+    fi
+    rm -f -- "$new" "${prev:-}"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
 printf 'GAME_DOMAIN=%s\nCLOUDFLARE_CIDRS="%s"\n' "$domain" "${ranges[*]}" > "$new"
 # A release can change the Caddyfile even when every range is unchanged.
 runuser -u caddy -- env HOME=/var/lib/caddy "GAME_DOMAIN=$domain" "CLOUDFLARE_CIDRS=${ranges[*]}" \
@@ -44,7 +62,22 @@ if cmp -s "$new" "$env_file"; then
     exit 0
 fi
 
+if [[ -f $env_file ]]; then
+    prev=$(mktemp /etc/duskchess/.caddy.env.prev.XXXXXX)
+    cp -p -- "$env_file" "$prev"
+fi
+rollback_needed=1
 mv -T -- "$new" "$env_file"
+new=''
 # The reload reads caddy.env again. It drops open sockets, so it happens only on a change.
-if systemctl is-active --quiet caddy.service; then systemctl reload caddy.service; fi
+set +e
+systemctl is-active --quiet caddy.service
+active_rc=$?
+set -e
+if (( active_rc == 0 )); then
+    systemctl reload caddy.service || fail 'caddy reload failed; restored previous caddy.env'
+elif (( active_rc != 3 )); then
+    fail "cannot check caddy.service status (exit $active_rc); restored previous caddy.env"
+fi
+rollback_needed=0
 echo "Cloudflare ranges updated (${#ranges[@]})."
