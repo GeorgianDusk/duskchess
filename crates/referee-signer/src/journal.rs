@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use crate::atomic_write;
 
 const VERSION: u32 = 2;
+const PENDING_VERSION: u32 = 1;
 
 #[derive(Clone, Copy)]
 struct VerifiedJournal {
@@ -32,6 +33,8 @@ static VERIFIED_CACHE: OnceLock<Mutex<HashMap<PathBuf, VerifiedJournal>>> = Once
 thread_local! {
     // Count only verification of historical entries, isolated per test.
     pub(super) static HISTORY_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    // Count durability barrier syncs when resuming or recovering an existing pending file.
+    pub(super) static PENDING_SYNC_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 // Call only under the sibling lock. Never hold the global mutex during I/O
@@ -51,6 +54,70 @@ pub(super) fn default_path(key: &Path) -> PathBuf {
     path.into()
 }
 
+pub(super) fn pending_path(path: &Path) -> PathBuf {
+    let mut pending = path.as_os_str().to_owned();
+    pending.push(".pending.json");
+    pending.into()
+}
+
+/// Returns `Ok(true)` if `path` exists and is not a symbolic link, `Ok(false)` if absent.
+pub(super) fn check_regular_exists(path: &Path, label: &str) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            ensure!(
+                !meta.file_type().is_symlink(),
+                "{label} must not be a symbolic link"
+            );
+            Ok(true)
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e).with_context(|| format!("cannot inspect {label}")),
+    }
+}
+
+/// Re-establishes durability for an already-visible pending reservation file and its
+/// parent directory before signing (covers crashes between rename and directory fsync).
+fn sync_path_and_parent(path: &Path) -> Result<()> {
+    File::open(path)
+        .context("cannot open pending reservation for sync")?
+        .sync_all()
+        .context("cannot sync pending reservation")?;
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        let parent = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        File::open(parent)
+            .context("cannot open pending reservation directory for sync")?
+            .sync_all()
+            .context("cannot sync pending reservation directory")?;
+    }
+    #[cfg(test)]
+    PENDING_SYNC_CALLS.set(PENDING_SYNC_CALLS.get() + 1);
+    Ok(())
+}
+
+pub(super) fn remove_if_exists(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => {
+            #[cfg(unix)]
+            if let Some(parent) = path.parent() {
+                let parent = if parent.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    parent
+                };
+                File::open(parent)?.sync_all()?;
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).context("cannot remove pending reservation"),
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Journal {
@@ -59,7 +126,7 @@ pub(super) struct Journal {
     entries: Vec<Entry>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Decision {
     pub contract_id: ContractId,
     #[serde(with = "hex::serde")]
@@ -78,6 +145,58 @@ struct Entry {
     // Legacy v1 entries have no message and can only be verified on replay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     message: Option<String>,
+}
+
+/// Write-ahead signing intent persisted and `fsync`'d under the journal lock before any
+/// signature is produced. Guarantees crash-safe equivocation and sequence-slot reservation.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingReservation {
+    version: u32,
+    referee_pk: PublicKey,
+    sequence: u64,
+    #[serde(flatten)]
+    decision: Decision,
+    message: String,
+}
+
+impl PendingReservation {
+    fn read_and_validate(
+        path: &Path,
+        pk: &PublicKey,
+    ) -> Result<Option<(Self, [u8; ATTESTATION_LEN])>> {
+        if !check_regular_exists(path, "pending reservation")? {
+            return Ok(None);
+        }
+        let bytes = fs::read(path).context("cannot read pending reservation")?;
+        let pending: Self =
+            serde_json::from_slice(&bytes).context("invalid pending reservation")?;
+        ensure!(
+            pending.version == PENDING_VERSION,
+            "unsupported pending reservation version"
+        );
+        ensure!(
+            pending.referee_pk == *pk,
+            "pending reservation referee_pk differs from own key"
+        );
+        ensure!(
+            pending.sequence >= 1,
+            "invalid pending reservation sequence"
+        );
+        let domain = pending.decision.domain_bytes();
+        ensure!(
+            pending.decision.domain.as_bytes() == domain,
+            "invalid pending reservation domain"
+        );
+        let mut message = [0u8; ATTESTATION_LEN];
+        hex::decode_to_slice(&pending.message, &mut message)
+            .context("invalid pending reservation message")?;
+        ensure!(
+            pending.decision.matches_message(domain, &message),
+            "pending reservation decision differs from message"
+        );
+        Ok(Some((pending, message)))
+    }
 }
 
 impl Decision {
@@ -130,17 +249,58 @@ impl Journal {
         }
     }
 
-    pub(super) fn count(path: &Path, pk: &PublicKey) -> Result<usize> {
+    fn matches_last_committed(
+        &self,
+        pending: &PendingReservation,
+        message: &[u8; ATTESTATION_LEN],
+    ) -> bool {
+        if pending.sequence != self.entries.len() as u64 {
+            return false;
+        }
+        let Some(entry) = self.entries.last() else {
+            return false;
+        };
+        let old = &entry.decision;
+        if old.contract_id != pending.decision.contract_id
+            || old.match_id != pending.decision.match_id
+            || old.domain != pending.decision.domain
+            || old.outcome != pending.decision.outcome
+            || old.game_hash != pending.decision.game_hash
+        {
+            return false;
+        }
+        match &entry.message {
+            Some(stored) => stored == &pending.message,
+            None => self.referee_pk.verify(&entry.signature, message).is_ok(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn summary(path: &Path, pk: &PublicKey) -> Result<(usize, [u8; 32])> {
+        Self::summary_inner(path, pk)
+    }
+
+    fn summary_inner(path: &Path, pk: &PublicKey) -> Result<(usize, [u8; 32])> {
         let _lock = lock(path)?;
+        let pending = pending_path(path);
+        let pending_exists = check_regular_exists(&pending, "pending reservation")?;
         let bytes = fs::read(path).context("cannot open decision journal")?;
         let sha256 = Sha256::digest(&bytes).into();
-        if let Some(entry) = cached(path, sha256, pk) {
-            return Ok(entry.count);
+        if !pending_exists && let Some(entry) = cached(path, sha256, pk) {
+            return Ok((entry.count, entry.sha256));
         }
-        let journal = Self::parse(&bytes, pk)?;
-        journal.validate(true)?;
-        journal.cache_verified(path, sha256);
-        Ok(journal.entries.len())
+        let (journal, sha256) = load_verified(path, pk, &bytes)?;
+        if let Some((res, msg)) = PendingReservation::read_and_validate(&pending, pk)? {
+            ensure!(
+                journal.matches_last_committed(&res, &msg),
+                "unresolved pending reservation in decision journal"
+            );
+        }
+        Ok((journal.entries.len(), sha256))
+    }
+
+    pub(super) fn count(path: &Path, pk: &PublicKey) -> Result<usize> {
+        Ok(Self::summary_inner(path, pk)?.0)
     }
 
     pub(super) fn empty(referee_pk: PublicKey) -> Self {
@@ -220,10 +380,30 @@ impl Journal {
         }
         Ok(recorded)
     }
+    fn commit_signed(
+        &mut self,
+        path: &Path,
+        existing: bool,
+        decision: Decision,
+        message: &[u8; ATTESTATION_LEN],
+        signature: Signature,
+    ) -> Result<String> {
+        self.referee_pk
+            .verify(&signature, message)
+            .map_err(|_| anyhow::anyhow!("signature failed local verification"))?;
+        self.entries.push(Entry {
+            decision,
+            signature,
+            message: Some(hex::encode(message)),
+        });
+        self.save(path, existing)?;
+        remove_if_exists(&pending_path(path))?;
+        Ok(bs58::encode(signature.to_bytes()).into_string())
+    }
 }
 
 // The journal itself is replaced on every commit. Hold a stable sibling lock
-// during key generation and across the entire read/check/sign/persist sequence.
+// during key generation and across the entire read/check/reserve/sign/persist sequence.
 pub(super) fn lock(path: &Path) -> Result<File> {
     let mut lock_path = path.as_os_str().to_owned();
     lock_path.push(".lock");
@@ -247,20 +427,45 @@ pub(super) fn record(
     message: &[u8],
     check_freshness: impl FnOnce() -> Result<()>,
 ) -> Result<String> {
+    record_with_signer(path, init, decision, pk, message, check_freshness, |msg| {
+        Ok(sk.sign(msg))
+    })
+}
+
+fn load_verified(path: &Path, pk: &PublicKey, bytes: &[u8]) -> Result<(Journal, [u8; 32])> {
+    let sha256: [u8; 32] = Sha256::digest(bytes).into();
+    let journal = Journal::parse(bytes, pk)?;
+    let verified = cached(path, sha256, pk)
+        .is_some_and(|e| e.version == journal.version && e.count == journal.entries.len());
+    journal.validate(!verified)?;
+    if !verified {
+        journal.cache_verified(path, sha256);
+    }
+    Ok((journal, sha256))
+}
+
+fn next_sequence(journal: &Journal) -> Result<u64> {
+    journal
+        .entries
+        .len()
+        .checked_add(1)
+        .and_then(|n| u64::try_from(n).ok())
+        .context("journal sequence overflow")
+}
+
+pub(super) fn record_with_signer(
+    path: &Path,
+    init: bool,
+    decision: Decision,
+    pk: &PublicKey,
+    message: &[u8],
+    check_freshness: impl FnOnce() -> Result<()>,
+    sign: impl FnOnce(&[u8; ATTESTATION_LEN]) -> Result<Signature>,
+) -> Result<String> {
     let _lock = lock(path)?;
+    let pending = pending_path(path);
     let (mut journal, existing) = match fs::read(path) {
-        Ok(bytes) => {
-            let sha256 = Sha256::digest(&bytes).into();
-            let journal = Journal::parse(&bytes, pk)?;
-            let verified = cached(path, sha256, pk).is_some_and(|entry| {
-                entry.version == journal.version && entry.count == journal.entries.len()
-            });
-            journal.validate(!verified)?;
-            if !verified {
-                journal.cache_verified(path, sha256);
-            }
-            (journal, true)
-        }
+        Ok(bytes) => (load_verified(path, pk, &bytes)?.0, true),
         Err(e) if e.kind() == ErrorKind::NotFound => {
             ensure!(
                 init,
@@ -272,29 +477,109 @@ pub(super) fn record(
         Err(e) => return Err(e).context("cannot read decision journal"),
     };
 
-    // The saved digest will be trusted on the next call. Check the new
-    // decision against its canonical message before extending that trust.
+    // Check the new decision against its canonical message before extending cached digest trust.
+    let message_arr: &[u8; ATTESTATION_LEN] =
+        message.try_into().context("invalid journal message")?;
     let domain = decision.domain_bytes();
     ensure!(
-        decision.domain.as_bytes() == domain
-            && decision.matches_message(
-                domain,
-                message.try_into().context("invalid journal message")?
-            ),
+        decision.domain.as_bytes() == domain && decision.matches_message(domain, message_arr),
         "journal decision differs from signed message"
     );
-    let recorded = journal.lookup(&decision)?;
-    check_freshness()?;
-    let signature = recorded.unwrap_or_else(|| sk.sign(message));
-    pk.verify(&signature, message)
-        .map_err(|_| anyhow::anyhow!("signature failed local verification"))?;
-    if recorded.is_none() {
-        journal.entries.push(Entry {
-            decision,
-            signature,
-            message: Some(hex::encode(message)),
-        });
-        journal.save(path, existing)?;
+    let message_hex = hex::encode(message_arr);
+
+    let mut resuming_pending = false;
+    if let Some((res, pending_msg)) = PendingReservation::read_and_validate(&pending, pk)? {
+        if journal.matches_last_committed(&res, &pending_msg) {
+            remove_if_exists(&pending)?;
+        } else {
+            ensure!(
+                res.sequence == next_sequence(&journal)?,
+                "pending reservation sequence mismatch"
+            );
+            ensure!(
+                res.decision.contract_id == decision.contract_id
+                    && res.decision.match_id == decision.match_id,
+                "unresolved pending reservation in decision journal"
+            );
+            ensure!(
+                res.decision.game_hash == decision.game_hash,
+                "conflicting game_hash in pending reservation for this match"
+            );
+            ensure!(
+                res.decision.domain == decision.domain,
+                "unresolved pending reservation in decision journal"
+            );
+            ensure!(
+                res.decision.outcome == decision.outcome,
+                "conflicting outcome in pending reservation for this match and domain"
+            );
+            ensure!(
+                pending_msg == *message_arr,
+                "conflicting message in pending reservation for this match and domain"
+            );
+            resuming_pending = true;
+        }
     }
-    Ok(bs58::encode(signature.to_bytes()).into_string())
+
+    if let Some(signature) = journal.lookup(&decision)? {
+        pk.verify(&signature, message_arr)
+            .map_err(|_| anyhow::anyhow!("signature failed local verification"))?;
+        return Ok(bs58::encode(signature.to_bytes()).into_string());
+    }
+
+    // Freshness check precedes reservation so an unreachable/expired node never leaves
+    // an uncommitted pending reservation on disk.
+    check_freshness()?;
+
+    if resuming_pending {
+        sync_path_and_parent(&pending)?;
+    } else {
+        let reservation = PendingReservation {
+            version: PENDING_VERSION,
+            referee_pk: *pk,
+            sequence: next_sequence(&journal)?,
+            decision: decision.clone(),
+            message: message_hex.clone(),
+        };
+        atomic_write(&pending, &serde_json::to_vec_pretty(&reservation)?, false)
+            .context("cannot persist pending signing reservation")?;
+    }
+
+    let signature = sign(message_arr)?;
+    journal.commit_signed(path, existing, decision, message_arr, signature)
+}
+
+/// Rolls forward a validated, sequence-matching pending signing reservation into the main
+/// journal (or cleans up a post-commit stale reservation). Returns `Ok(true)` if a pending
+/// reservation was recovered or cleaned, `Ok(false)` if none existed.
+pub(super) fn recover(path: &Path, init: bool, sk: &SecretKey, pk: &PublicKey) -> Result<bool> {
+    let _lock = lock(path)?;
+    let pending = pending_path(path);
+    let (mut journal, existing) = match fs::read(path) {
+        Ok(bytes) => (load_verified(path, pk, &bytes)?.0, true),
+        Err(e) if e.kind() == ErrorKind::NotFound && init => (Journal::empty(*pk), false),
+        Err(e) => return Err(e).context("cannot open decision journal"),
+    };
+
+    let Some((res, pending_msg)) = PendingReservation::read_and_validate(&pending, pk)? else {
+        return Ok(false);
+    };
+    if journal.matches_last_committed(&res, &pending_msg) {
+        remove_if_exists(&pending)?;
+        return Ok(true);
+    }
+
+    ensure!(
+        res.sequence == next_sequence(&journal)?,
+        "pending reservation sequence mismatch"
+    );
+    ensure!(
+        journal.lookup(&res.decision)?.is_none(),
+        "pending reservation duplicates an already-recorded decision"
+    );
+
+    sync_path_and_parent(&pending)?;
+    let signature = sk.sign(&pending_msg);
+    journal.commit_signed(path, existing, res.decision, &pending_msg, signature)?;
+    Ok(true)
 }

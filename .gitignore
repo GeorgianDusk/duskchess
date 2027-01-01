@@ -23,6 +23,7 @@ rusk-wallet/
 # Referee signing history and database backups
 *.journal.json
 *.journal.json.lock
+*.journal.json.pending.json
 *.journal.json.age
 *.sql.gz
 *.dump

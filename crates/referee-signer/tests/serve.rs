@@ -638,3 +638,63 @@ fn verification_requires_committed_hash_and_a_live_journal() {
     settle(&bytes, 400);
     assert!(!path.exists());
 }
+
+#[test]
+fn daemon_startup_recovers_valid_pending_reservation_and_rejects_tampered_one() {
+    let (dir, s) = setup();
+    let n = node(&s, 2);
+    let bytes = game();
+    let hash = game_hash(&bytes);
+    let msg = AttestationFields {
+        chain_id: 2,
+        contract_id: &s.status.contract_id,
+        match_id: &s.match_id,
+        white: &s.record.white,
+        black: &s.record.black,
+        stake_per_player: s.record.stake_lux,
+        game_hash: &hash,
+    }
+    .settle_message(Outcome::WhiteWin);
+
+    let pending_path = dir.path().join("journal.pending.json");
+    let valid_pending = json!({
+        "version": 1,
+        "referee_pk": s.status.referee_pk,
+        "sequence": 1,
+        "contract_id": s.status.contract_id,
+        "match_id": hex::encode(s.match_id),
+        "domain": "DUSKCHESS_ESCROW_V1",
+        "outcome": "WhiteWin",
+        "game_hash": hex::encode(hash),
+        "message": hex::encode(&msg),
+    });
+    fs::write(&pending_path, serde_json::to_vec(&valid_pending).unwrap()).unwrap();
+
+    // Daemon startup rolls the pending reservation forward before serving /v1/status.
+    let d = start(&mut serve(dir.path(), &n.url));
+    assert!(!pending_path.exists());
+    let status = d.status();
+    assert_eq!(status["journalEntries"], 1);
+
+    // Exact retry via /v1/settle succeeds idempotently; conflicting outcome is rejected.
+    let mut ok_req = body(&bytes);
+    ok_req["outcome"] = json!("WhiteWin");
+    let settled = d.request("settle", PRIMARY_TOKEN, ok_req, 200);
+    assert_eq!(settled["gameHash"], hex::encode(hash));
+
+    let mut bad_req = body(&bytes);
+    bad_req["outcome"] = json!("Void");
+    d.request("settle", PRIMARY_TOKEN, bad_req, 400);
+    drop(d);
+
+    // A tampered pending reservation still fails daemon startup closed before touching any node.
+    let mut tampered = valid_pending;
+    tampered["sequence"] = json!(99);
+    fs::write(&pending_path, serde_json::to_vec(&tampered).unwrap()).unwrap();
+    let before = n.requests.load(Ordering::SeqCst);
+    failure(
+        &mut serve(dir.path(), &n.url),
+        "pending reservation sequence mismatch",
+    );
+    assert_eq!(n.requests.load(Ordering::SeqCst), before);
+}

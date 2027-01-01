@@ -180,3 +180,382 @@ fn hex_input_is_exact_and_case_insensitive() {
         assert!(parse_hex32(&bad).is_err());
     }
 }
+
+fn verify_decision_and_message(
+    s: &Snapshot,
+    match_id: [u8; 32],
+    game_hash: [u8; 32],
+    outcome: Option<Outcome>,
+) -> (journal::Decision, Vec<u8>) {
+    let fields = AttestationFields {
+        chain_id: s.status.chain_id,
+        contract_id: &s.status.contract_id,
+        match_id: &match_id,
+        white: &s.record.white,
+        black: &s.record.black,
+        stake_per_player: s.record.stake_lux,
+        game_hash: &game_hash,
+    };
+    let (domain, message) = match outcome {
+        Some(result) => (SETTLE_DOMAIN, fields.settle_message(result)),
+        None => (VERIFY_DOMAIN, fields.verification_message()),
+    };
+    (
+        journal::Decision {
+            contract_id: s.status.contract_id,
+            match_id,
+            domain: std::str::from_utf8(domain).unwrap().to_owned(),
+            outcome,
+            game_hash,
+        },
+        message,
+    )
+}
+
+#[test]
+fn journal_durably_reserves_before_signing_and_cleans_up_after_commit() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("decisions.json");
+    let pending = journal::pending_path(&path);
+    let (signer, s) = setup(&path);
+    let pk = s.status.referee_pk;
+    journal::Journal::empty(pk).save(&path, false).unwrap();
+
+    let (decision, msg) = verify_decision_and_message(&s, s.match_id, [0x22; 32], None);
+    let mut saw_pending_before_sign = false;
+    let sig = journal::record_with_signer(
+        &path,
+        false,
+        decision,
+        &pk,
+        &msg,
+        || Ok(()),
+        |m| {
+            // Pending reservation must already exist on disk before the key signs.
+            let doc: Value = serde_json::from_slice(&fs::read(&pending).unwrap()).unwrap();
+            assert_eq!(doc["version"], 1);
+            assert_eq!(doc["sequence"], 1);
+            assert_eq!(doc["match_id"], hex::encode(s.match_id));
+            assert_eq!(doc["domain"], "DUSKCHESS_VERIFY_V1");
+            assert_eq!(doc["message"], hex::encode(m));
+            // Main journal must still have 0 entries at this point.
+            let main_doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(main_doc["entries"].as_array().unwrap().len(), 0);
+            saw_pending_before_sign = true;
+            Ok(signer.key.sign(m))
+        },
+    )
+    .unwrap();
+    assert!(saw_pending_before_sign);
+    assert!(!pending.exists());
+    assert_eq!(journal::Journal::count(&path, &pk).unwrap(), 1);
+    assert!(!sig.is_empty());
+}
+
+#[test]
+fn mid_sign_crash_leaves_reservation_blocks_conflicts_and_resumes_exact_retry() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("decisions.json");
+    let pending = journal::pending_path(&path);
+    let (signer, s) = setup(&path);
+    let pk = s.status.referee_pk;
+    journal::Journal::empty(pk).save(&path, false).unwrap();
+
+    let (decision, msg) =
+        verify_decision_and_message(&s, s.match_id, [0x22; 32], Some(Outcome::WhiteWin));
+    // Simulate a crash after durable reservation, before journal commit.
+    let err = journal::record_with_signer(
+        &path,
+        false,
+        decision.clone(),
+        &pk,
+        &msg,
+        || Ok(()),
+        |_| anyhow::bail!("simulated crash mid-sign"),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("simulated crash"));
+    assert!(pending.exists());
+
+    // Summary (startup/status) fails closed while an uncommitted reservation exists,
+    // even when the main journal file was previously cached.
+    let sum_err = journal::Journal::summary(&path, &pk).unwrap_err();
+    assert!(
+        sum_err
+            .to_string()
+            .contains("unresolved pending reservation")
+    );
+
+    // Conflicting outcome for the same match is refused.
+    let (conflict_outcome, conflict_outcome_msg) =
+        verify_decision_and_message(&s, s.match_id, [0x22; 32], Some(Outcome::Draw));
+    assert!(
+        journal::record(
+            &path,
+            false,
+            conflict_outcome,
+            &signer.key,
+            &pk,
+            &conflict_outcome_msg,
+            || Ok(()),
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("conflicting outcome")
+    );
+
+    // Conflicting game_hash for the same match is refused.
+    let (conflict_hash, conflict_hash_msg) =
+        verify_decision_and_message(&s, s.match_id, [0x33; 32], Some(Outcome::WhiteWin));
+    assert!(
+        journal::record(
+            &path,
+            false,
+            conflict_hash,
+            &signer.key,
+            &pk,
+            &conflict_hash_msg,
+            || Ok(()),
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("conflicting game_hash")
+    );
+
+    // Unrelated match cannot clobber the uncommitted reservation.
+    let (other_match, other_msg) =
+        verify_decision_and_message(&s, [0x99; 32], [0x22; 32], Some(Outcome::Draw));
+    assert!(
+        journal::record(
+            &path,
+            false,
+            other_match,
+            &signer.key,
+            &pk,
+            &other_msg,
+            || Ok(()),
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("unresolved pending reservation")
+    );
+    assert!(pending.exists());
+
+    // Exact retry re-establishes the durability sync barrier before signing, commits journal,
+    // and removes .pending.json.
+    let syncs_before = journal::PENDING_SYNC_CALLS.get();
+    let mut synced_before_sign = false;
+    let sig = journal::record_with_signer(
+        &path,
+        false,
+        decision,
+        &pk,
+        &msg,
+        || Ok(()),
+        |m| {
+            synced_before_sign = journal::PENDING_SYNC_CALLS.get() == syncs_before + 1;
+            Ok(signer.key.sign(m))
+        },
+    )
+    .unwrap();
+    assert!(synced_before_sign);
+    assert!(!sig.is_empty());
+    assert!(!pending.exists());
+    assert_eq!(journal::Journal::count(&path, &pk).unwrap(), 1);
+}
+
+#[test]
+fn recover_pending_rolls_forward_offline_and_unblocks_summary_and_unrelated_matches() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("decisions.json");
+    let pending = journal::pending_path(&path);
+    let (signer, s) = setup(&path);
+    let pk = s.status.referee_pk;
+    journal::Journal::empty(pk).save(&path, false).unwrap();
+
+    // Clean journal is a no-op.
+    assert!(!signer.recover_pending(Some(&path), false).unwrap());
+
+    // Simulate a crash after writing .pending.json, before journal commit.
+    let (decision, msg) =
+        verify_decision_and_message(&s, s.match_id, [0x22; 32], Some(Outcome::WhiteWin));
+    let _ = journal::record_with_signer(
+        &path,
+        false,
+        decision.clone(),
+        &pk,
+        &msg,
+        || Ok(()),
+        |_| anyhow::bail!("crash before commit"),
+    )
+    .unwrap_err();
+    assert!(pending.exists());
+    assert!(journal::Journal::summary(&path, &pk).is_err());
+
+    // Offline recovery (no node / no deadline margin needed) rolls the reservation forward,
+    // syncs the durability barrier, commits to journal, and removes .pending.json.
+    let syncs_before = journal::PENDING_SYNC_CALLS.get();
+    assert!(signer.recover_pending(Some(&path), false).unwrap());
+    assert_eq!(journal::PENDING_SYNC_CALLS.get(), syncs_before + 1);
+    assert!(!pending.exists());
+    assert_eq!(journal::Journal::count(&path, &pk).unwrap(), 1);
+
+    // Exact replay returns the committed signature; unrelated matches are unblocked.
+    let replayed =
+        journal::record(&path, false, decision, &signer.key, &pk, &msg, || Ok(())).unwrap();
+    assert_eq!(
+        replayed,
+        bs58::encode(signer.key.sign(&msg).to_bytes()).into_string()
+    );
+    let (other, other_msg) =
+        verify_decision_and_message(&s, [0x77; 32], [0x22; 32], Some(Outcome::Draw));
+    assert!(journal::record(&path, false, other, &signer.key, &pk, &other_msg, || Ok(())).is_ok());
+    assert_eq!(journal::Journal::count(&path, &pk).unwrap(), 2);
+}
+
+#[test]
+fn post_commit_stale_pending_is_accepted_by_summary_and_cleaned_on_next_write() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("decisions.json");
+    let pending = journal::pending_path(&path);
+    let (signer, s) = setup(&path);
+    let pk = s.status.referee_pk;
+    journal::Journal::empty(pk).save(&path, false).unwrap();
+
+    let (d1, m1) = verify_decision_and_message(&s, s.match_id, [0x22; 32], None);
+    let sig1 = journal::record(&path, false, d1.clone(), &signer.key, &pk, &m1, || Ok(())).unwrap();
+
+    // Recreate the exact pending file as if the process crashed after commit, before unlink.
+    let stale = serde_json::json!({
+        "version": 1,
+        "referee_pk": pk,
+        "sequence": 1,
+        "contract_id": d1.contract_id,
+        "match_id": hex::encode(d1.match_id),
+        "domain": d1.domain,
+        "outcome": d1.outcome,
+        "game_hash": hex::encode(d1.game_hash),
+        "message": hex::encode(&m1),
+    });
+    fs::write(&pending, serde_json::to_vec(&stale).unwrap()).unwrap();
+
+    // Read-only summary succeeds because the entry is already committed in the journal.
+    assert_eq!(journal::Journal::count(&path, &pk).unwrap(), 1);
+    assert!(pending.exists());
+
+    // Idempotent replay cleans up stale .pending.json and returns the exact signature.
+    assert_eq!(
+        journal::record(&path, false, d1, &signer.key, &pk, &m1, || Ok(())).unwrap(),
+        sig1
+    );
+    assert!(!pending.exists());
+
+    // Subsequent sign succeeds with sequence 2.
+    let (d2, m2) = verify_decision_and_message(&s, s.match_id, [0x22; 32], Some(Outcome::WhiteWin));
+    let mut seq = 0u64;
+    journal::record_with_signer(
+        &path,
+        false,
+        d2,
+        &pk,
+        &m2,
+        || Ok(()),
+        |m| {
+            let doc: Value = serde_json::from_slice(&fs::read(&pending).unwrap()).unwrap();
+            seq = doc["sequence"].as_u64().unwrap();
+            Ok(signer.key.sign(m))
+        },
+    )
+    .unwrap();
+    assert_eq!(seq, 2);
+    assert!(!pending.exists());
+    assert_eq!(journal::Journal::count(&path, &pk).unwrap(), 2);
+
+    // An old stale pending reservation from an earlier sequence (1 when journal has 2 entries)
+    // must fail closed rather than silently matching historical entry 1.
+    fs::write(&pending, serde_json::to_vec(&stale).unwrap()).unwrap();
+    assert!(
+        journal::Journal::summary(&path, &pk)
+            .unwrap_err()
+            .to_string()
+            .contains("unresolved pending reservation")
+    );
+    let (d3, m3) = verify_decision_and_message(&s, [0x44; 32], [0x22; 32], None);
+    assert!(
+        journal::record(&path, false, d3, &signer.key, &pk, &m3, || Ok(()))
+            .unwrap_err()
+            .to_string()
+            .contains("sequence mismatch")
+    );
+}
+
+#[test]
+fn tampered_or_foreign_pending_reservation_fails_closed() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("decisions.json");
+    let pending = journal::pending_path(&path);
+    let (signer, s) = setup(&path);
+    let pk = s.status.referee_pk;
+    journal::Journal::empty(pk).save(&path, false).unwrap();
+    // Prime the verified cache.
+    assert_eq!(journal::Journal::count(&path, &pk).unwrap(), 0);
+
+    // Corrupt JSON fails closed (cache must not mask it).
+    fs::write(&pending, "{").unwrap();
+    assert!(journal::Journal::summary(&path, &pk).is_err());
+
+    // Foreign referee_pk fails closed.
+    let (d, m) = verify_decision_and_message(&s, s.match_id, [0x22; 32], None);
+    let foreign = serde_json::json!({
+        "version": 1,
+        "referee_pk": s.record.white,
+        "sequence": 1,
+        "contract_id": d.contract_id,
+        "match_id": hex::encode(d.match_id),
+        "domain": d.domain,
+        "outcome": d.outcome,
+        "game_hash": hex::encode(d.game_hash),
+        "message": hex::encode(&m),
+    });
+    fs::write(&pending, serde_json::to_vec(&foreign).unwrap()).unwrap();
+    assert!(
+        journal::Journal::summary(&path, &pk)
+            .unwrap_err()
+            .to_string()
+            .contains("referee_pk")
+    );
+    assert!(
+        journal::record(&path, false, d, &signer.key, &pk, &m, || Ok(()))
+            .unwrap_err()
+            .to_string()
+            .contains("referee_pk")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_pending_reservation_fails_closed() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("decisions.json");
+    let pending = journal::pending_path(&path);
+    let (signer, s) = setup(&path);
+    let pk = s.status.referee_pk;
+    journal::Journal::empty(pk).save(&path, false).unwrap();
+    // Even a dangling symlink must fail closed.
+    symlink(dir.path().join("nonexistent"), &pending).unwrap();
+    assert!(
+        journal::Journal::summary(&path, &pk)
+            .unwrap_err()
+            .to_string()
+            .contains("symbolic link")
+    );
+    let (d, m) = verify_decision_and_message(&s, s.match_id, [0x22; 32], None);
+    assert!(
+        journal::record(&path, false, d, &signer.key, &pk, &m, || Ok(()))
+            .unwrap_err()
+            .to_string()
+            .contains("symbolic link")
+    );
+}

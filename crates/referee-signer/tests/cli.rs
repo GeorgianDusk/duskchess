@@ -452,3 +452,60 @@ fn keygen_does_not_clobber_an_existing_journal_when_key_is_absent() {
     assert!(!dir.join("test.key").exists());
     assert_eq!(fs::read(journal).unwrap(), b"preserve");
 }
+
+#[test]
+fn recover_subcommand_commits_valid_pending_offline_and_is_idempotent() {
+    let dir = tempdir().unwrap();
+    let dir = dir.path();
+    let s = snapshot(dir);
+    let journal = dir.join("journal.json");
+    let pending = dir.join("journal.json.pending.json");
+    fs::write(
+        &journal,
+        serde_json::json!({"version": 2, "referee_pk": s.status.referee_pk, "entries": []})
+            .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        success(cli(dir).args(["recover", "--journal", "journal.json"])),
+        "clean"
+    );
+
+    let msg = escrow_types::AttestationFields {
+        chain_id: s.status.chain_id,
+        contract_id: &s.status.contract_id,
+        match_id: &s.match_id,
+        white: &s.record.white,
+        black: &s.record.black,
+        stake_per_player: s.record.stake_lux,
+        game_hash: &[0x22; 32],
+    }
+    .verification_message();
+    fs::write(
+        &pending,
+        serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "referee_pk": s.status.referee_pk,
+            "sequence": 1,
+            "contract_id": s.status.contract_id,
+            "match_id": hex::encode(s.match_id),
+            "domain": "DUSKCHESS_VERIFY_V1",
+            "outcome": null,
+            "game_hash": hex::encode([0x22u8; 32]),
+            "message": hex::encode(&msg),
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        success(cli(dir).args(["recover", "--journal", "journal.json"])),
+        "recovered"
+    );
+    assert!(!pending.exists());
+    assert_eq!(
+        success(cli(dir).args(["recover", "--journal", "journal.json"])),
+        "clean"
+    );
+    assert_eq!(success(&mut fixture(dir, &s, None, 0x22)), VERIFY);
+}

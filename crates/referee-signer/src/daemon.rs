@@ -1,14 +1,18 @@
-use crate::{Referee, Snapshot, journal::Journal, node::Node, parse_hex32};
+use crate::{
+    RecordContext, RecordValidator, Referee, Snapshot,
+    journal::{self, Journal},
+    node::Node,
+    parse_hex32,
+};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use clap::Args;
 use dusk_core::signatures::bls::PublicKey;
 use escrow_types::{EscrowStatus, Outcome, REQUIRED_CHAIN_ID};
-use game_record::{decode_record, encode_record, game_hash};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{env, path::PathBuf};
+use std::{env, net::SocketAddr, path::PathBuf};
 use subtle::ConstantTimeEq;
 use tiny_http::Header;
 use zeroize::Zeroizing;
@@ -18,15 +22,15 @@ mod http;
 #[derive(Args)]
 pub struct ServeArgs {
     #[arg(long)]
-    bind: String,
+    pub bind: String,
     #[arg(long, value_parser = parse_hex32, value_name="64-hex")]
-    contract_id: [u8; 32],
+    pub contract_id: [u8; 32],
     #[arg(long)]
-    node_url: String,
+    pub node_url: String,
     #[arg(long)]
-    secondary_node_url: Option<String>,
+    pub secondary_node_url: Option<String>,
     #[arg(long)]
-    journal: PathBuf,
+    pub journal: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -117,10 +121,26 @@ fn same_configuration(a: &EscrowStatus, b: &EscrowStatus) -> bool {
 }
 
 impl ServeArgs {
+    #[cfg(feature = "chess")]
     pub fn run(self) -> Result<()> {
+        self.run_with_validator(crate::ChessRecordValidator)
+    }
+
+    pub fn run_with_validator<V: RecordValidator>(self, validator: V) -> Result<()> {
+        self.run_with_validator_on_ready(validator, |_| {})
+    }
+
+    pub fn run_with_validator_on_ready<V: RecordValidator>(
+        self,
+        validator: V,
+        on_ready: impl FnOnce(SocketAddr),
+    ) -> Result<()> {
         let tokens = Tokens::from_env()?;
         let referee = Referee::from_env()?;
         let pk = PublicKey::from(&*referee.key);
+        // Complete any validated write-ahead reservation left by a prior mid-sign crash
+        // before verifying the journal or serving status/signing requests.
+        journal::recover(&self.journal, false, &referee.key, &pk)?;
         Journal::count(&self.journal, &pk)?;
         let node = Node::new(&self.node_url)?;
         let status = node.status(self.contract_id)?;
@@ -135,7 +155,7 @@ impl ServeArgs {
             );
         }
         let bind = self.bind.clone();
-        http::serve(&bind, move |req| {
+        http::serve(&bind, on_ready, move |req| {
             let route = (req.method.as_str(), req.path.as_str());
             let Some(role) = tokens.role(&req.headers, route == ("GET", "/v1/status")) else {
                 return Ok((401, json!({"error":"unauthorized"})));
@@ -146,7 +166,7 @@ impl ServeArgs {
                     let Some(body) = req.read_body()? else {
                         return Ok((413, json!({"error":"body too large"})));
                     };
-                    self.sign(&referee, &body, req.path == "/v1/settle")?
+                    self.sign(&referee, &validator, &body, req.path == "/v1/settle")?
                 }
                 _ => return Ok((404, json!({"error":"not found"}))),
             };
@@ -162,7 +182,13 @@ impl ServeArgs {
         )
     }
 
-    fn sign(&self, referee: &Referee, body: &[u8], settle: bool) -> Result<Value> {
+    fn sign<V: RecordValidator>(
+        &self,
+        referee: &Referee,
+        validator: &V,
+        body: &[u8],
+        settle: bool,
+    ) -> Result<Value> {
         let (id, encoded, outcome) = if settle {
             let s: Settle = serde_json::from_slice(body)?;
             (s.match_id, s.record, Some(s.outcome))
@@ -171,22 +197,14 @@ impl ServeArgs {
             (v.match_id, v.record, None)
         };
         let bytes = STANDARD.decode(encoded)?;
-        let game = decode_record(&bytes)?;
-        ensure!(encode_record(&game)? == bytes, "noncanonical record");
         let id = parse_hex32(&id).ok().context("invalid match ID")?;
-        ensure!(
-            game.chain_id == REQUIRED_CHAIN_ID
-                && game.contract_id == self.contract_id
-                && game.match_id == id,
-            "record binding mismatch"
-        );
-        // decode_record has already checked the complete termination/result table.
-        if let Some(o) = outcome {
-            ensure!(
-                o == Outcome::Void || o as u8 == game.result,
-                "outcome mismatch"
-            );
-        }
+        let ctx = RecordContext {
+            chain_id: REQUIRED_CHAIN_ID,
+            contract_id: self.contract_id,
+            match_id: id,
+            outcome,
+        };
+        let hash = validator.validate(&bytes, &ctx)?;
         let mut snapshot = Snapshot::from_node(&self.node_url, self.contract_id, id)?;
         if let Some(url) = &self.secondary_node_url {
             // Each snapshot independently requires funding final before its contract read.
@@ -199,7 +217,6 @@ impl ServeArgs {
             snapshot.current_height = snapshot.current_height.max(other.current_height);
             snapshot.nodes.extend(other.nodes);
         }
-        let hash = game_hash(&bytes);
         let signature = referee.sign(&snapshot, id, hash, outcome, Some(&self.journal), false)?;
         Ok(json!({"gameHash":hex::encode(hash),"signature":signature}))
     }
