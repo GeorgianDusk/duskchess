@@ -37,15 +37,18 @@ export function useLoad<T>(load: (() => Promise<T>) | null, subject: string, key
 }
 
 /**
- * `useLoad`, and again whenever the chain moves. A load that takes longer than a block finishes
- * before the next one starts, so new blocks can't keep its answer from ever arriving.
+ * `useLoad`, and again whenever `turn` changes, which is mostly the chain's height. A load that takes longer than a turn
+ * finishes before the next one starts, so new blocks can't keep its answer from ever arriving. However many turns go by
+ * meanwhile, one more load follows.
  */
-export function useLive<T>(load: (() => Promise<T>) | null, subject: string, key: string, height: bigint | null): Loaded<T> {
-  const [at, setAt] = useState(height);
-  const loaded = useLoad(load, subject, `${key}:${at}`);
+export function useLive<T>(load: (() => Promise<T>) | null, subject: string, key: string, turn: bigint | string | null): Loaded<T> {
+  const [at, setAt] = useState({ subject, turn });
+  // Another subject has nothing to wait for, so its first load is already the one for this turn.
+  const own = at.subject === subject;
+  const loaded = useLoad(load, subject, `${key}:${own ? at.turn : turn}`);
   useEffect(() => {
-    if (!loaded.loading) setAt(height);
-  }, [loaded.loading, height]);
+    if (!own || !loaded.loading) setAt((old) => (old.subject === subject && old.turn === turn ? old : { subject, turn }));
+  }, [own, loaded.loading, subject, turn]);
   return loaded;
 }
 

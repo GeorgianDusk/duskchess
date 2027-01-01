@@ -108,9 +108,11 @@ describe("a database that only reads (25006)", () => {
 
     back();
     await server.clock.advance(BEAT);
-    const after = await fetch(`${server.url}/healthz`);
-    expect(after.status).toBe(200);
-    expect(await after.json()).toMatchObject({ ok: true, database: "ok" });
+    // The test clock starts the write heartbeat, but the PostgreSQL response can still be in flight.
+    await expect.poll(async () => {
+      const after = await fetch(`${server.url}/healthz`);
+      return { status: after.status, health: await after.json() };
+    }).toMatchObject({ status: 200, health: { ok: true, database: "ok" } });
   }, 30_000);
 });
 

@@ -13,8 +13,12 @@ bash "$backup_script" --check-config
 resume=()
 for unit in duskchess-signer.service duskchess-game.service; do
     # "activating" includes a service waiting for its automatic restart.
-    case $(systemctl show "$unit" -p ActiveState --value) in
+    state=$(systemctl show "$unit" -p ActiveState --value) ||
+        { echo "No backup: cannot query $unit" >&2; exit 1; }
+    case "$state" in
         active | activating | reloading) resume+=("$unit") ;;
+        inactive | failed) ;;
+        *) echo "No backup: unexpected state '$state' for $unit" >&2; exit 1 ;;
     esac
 done
 finish() {

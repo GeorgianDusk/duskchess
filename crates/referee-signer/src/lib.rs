@@ -24,8 +24,9 @@ use zeroize::Zeroizing;
 
 const KEY_VAR: &str = "DUSKCHESS_REFEREE_KEY_FILE";
 const MIN_BLOCKS: u64 = 6;
-/// Bound connect and read time spent confirming chain freshness while holding the journal lock
-/// (note: ureq 2's per-request timeout does not cover OS DNS lookup).
+/// One deadline for both nodes' snapshots and the final checks under the journal lock.
+const RPC_BUDGET: Duration = Duration::from_secs(25);
+/// Freshness checks also have a smaller budget while holding the journal lock.
 const FRESHNESS_BUDGET: Duration = Duration::from_secs(8);
 
 pub fn parse_hex32(input: &str) -> Result<[u8; 32], &'static str> {
@@ -41,6 +42,8 @@ pub fn parse_hex32(input: &str) -> Result<[u8; 32], &'static str> {
 pub struct Snapshot {
     #[serde(skip)]
     nodes: Vec<node::Node>,
+    #[serde(skip)]
+    rpc_deadline: Option<Instant>,
     pub current_height: u64,
     #[serde(default)]
     pub finalized_height: Option<u64>,
@@ -188,10 +191,14 @@ impl Referee {
             &pk,
             &message,
             || {
-                let deadline = Instant::now() + FRESHNESS_BUDGET;
+                let freshness = Instant::now() + FRESHNESS_BUDGET;
+                let deadline = snapshot
+                    .rpc_deadline
+                    .map_or(freshness, |end| end.min(freshness));
                 for node in &snapshot.nodes {
                     snapshot.check_margin(node.fetch_tip_height_within(deadline)?)?;
                 }
+                ensure!(Instant::now() < deadline, "node RPC deadline exceeded");
                 Ok(())
             },
         )

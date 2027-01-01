@@ -100,6 +100,7 @@ export type BindingRow = {
   creator_side: "White" | "Black";
   stake_lux: string;
   create_tx: Buffer | null;
+  seen_on_chain_at: Date | null;
   join_tx: Buffer | null;
   state: "AWAITING_CREATE" | "AWAITING_JOIN" | "FUNDED" | "ABANDONED";
   funded_height: string | null;
@@ -159,6 +160,26 @@ export const takeOver = (db: Db, maxOutageMs = MAX_OUTAGE_MS): Promise<{ epoch: 
     // so repeated short failed boots still accumulate downtime past `maxOutageMs`.
     await tx.query("UPDATE server_heartbeat SET epoch = $1", [epoch]);
     return { epoch, downMs };
+  });
+
+/** The first heartbeat must not erase the evidence for an abort if recovery crashes before storing results. */
+export const recordListening = (db: Db, epoch: bigint, elapsedDownMs: number): Promise<number | null> =>
+  transaction(db, async (tx) => {
+    if (!(await one(tx, "SELECT 1 FROM server_epoch WHERE epoch = $1 FOR SHARE", [epoch]))) return null;
+    const beat = await one<{ down: string }>(
+      tx,
+      `WITH previous AS (SELECT alive_at FROM server_heartbeat WHERE epoch = $1 FOR UPDATE)
+       UPDATE server_heartbeat h SET alive_at = clock_timestamp() FROM previous
+        WHERE h.epoch = $1
+        RETURNING GREATEST($2::bigint, (EXTRACT(EPOCH FROM h.alive_at - previous.alive_at) * 1000)::bigint) AS down`,
+      [epoch, elapsedDownMs]
+    );
+    if (!beat) return null;
+    const downMs = Number(beat.down);
+    if (downMs > MAX_OUTAGE_MS) {
+      await tx.query("UPDATE matches SET outage_abort = true WHERE owner_epoch = $1 AND phase = 'LIVE'", [epoch]);
+    }
+    return downMs;
   });
 
 /** False when another process has taken over. Gives up early, because this is how an outage is noticed. */
@@ -419,15 +440,9 @@ export const cancelSeek = (db: Db, seekId: string, sessionId: string): Promise<{
     [seekId, sessionId]
   );
 
-/** Closes every open non-pinned table of `sessionId` directly in PostgreSQL, including any whose create reply was lost. */
-export const cancelSeeksForSession = (db: Db, sessionId: string): Promise<{ id: string; version: number }[]> =>
-  all(
-    db,
-    `UPDATE lobby_seeks SET status = 'CANCELLED', version = version + 1
-      WHERE creator_session_id = $1 AND status = 'OPEN' AND NOT pinned
-      RETURNING id, version`,
-    [sessionId]
-  );
+/** Include a table whose create reply was lost, but never cancel a replacement by session alone. */
+export const openSeekForSession = (db: Db, sessionId: string): Promise<{ id: string } | null> =>
+  one(db, "SELECT id FROM lobby_seeks WHERE creator_session_id = $1 AND status = 'OPEN' AND NOT pinned", [sessionId]);
 
 /** Closes tables that ran out of time. Skips any row a claim is holding, so it never waits. */
 export const expireSeeks = (db: Db): Promise<{ id: string; version: number }[]> =>
@@ -794,6 +809,17 @@ export const startFunding = (db: Db, b: NewBinding): Promise<boolean> =>
 export const loadBinding = (db: Queryable, matchId: string): Promise<BindingRow | null> =>
   one(db, "SELECT * FROM escrow_bindings WHERE match_id = $1", [matchId]);
 
+/** A node can lag even after a deposit was observed. Never move the reclaim cursor for this bookkeeping. */
+export async function markSeenOnChain(db: Db, binding: BindingRow): Promise<void> {
+  if (binding.seen_on_chain_at !== null) return;
+  const { rows } = await db.query<{ seen_on_chain_at: Date }>(
+    `UPDATE escrow_bindings SET seen_on_chain_at = COALESCE(seen_on_chain_at, now())
+      WHERE match_id = $1 RETURNING seen_on_chain_at`,
+    [binding.match_id]
+  );
+  binding.seen_on_chain_at = rows[0]!.seen_on_chain_at;
+}
+
 /** What funding still in progress may add to the escrow, in LUX. Counts a full pot until the create is final. */
 export async function promisedLux(db: Db): Promise<bigint> {
   const row = await one<{ sum: string }>(
@@ -839,24 +865,32 @@ export const markFunded = (
 export const abandonedBindings = (
   db: Db,
   contractId: string,
-  after: Readonly<{ updatedAt: Date; matchId: string }> | null = null,
+  after: Readonly<{ updatedAtCursor: string; matchId: string }> | null = null,
   limit = 50
-): Promise<BindingRow[]> =>
+): Promise<(BindingRow & { updated_at_cursor: string })[]> =>
   all(
     db,
-    `SELECT * FROM escrow_bindings
+    `SELECT *, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at_cursor
+       FROM escrow_bindings
       WHERE state = 'ABANDONED' AND returned_at IS NULL AND contract_id = $1
         AND ($2::timestamptz IS NULL OR (updated_at, match_id) > ($2, $3::uuid))
       ORDER BY updated_at, match_id
       LIMIT $4`,
-    [Buffer.from(contractId, "hex"), after?.updatedAt ?? null, after?.matchId ?? null, limit]
+    [Buffer.from(contractId, "hex"), after?.updatedAtCursor ?? null, after?.matchId ?? null, limit]
   );
 
-/** Everything is back with its owners for good, so this match needs no more looking at. */
-export const markReturned = (db: Db, matchId: string): Promise<void> =>
+/** Recheck a missing deposit under the row lock in case another poll has since observed it. */
+export const markReturned = (db: Db, matchId: string, reason: "claimed" | "never-deposited"): Promise<boolean> =>
   transaction(db, async (tx) => {
-    await tx.query("UPDATE escrow_bindings SET returned_at = now() WHERE match_id = $1", [matchId]);
+    const { rowCount } = await tx.query(
+      `UPDATE escrow_bindings SET returned_at = now()
+        WHERE match_id = $1 AND state = 'ABANDONED' AND returned_at IS NULL
+          AND ($2 OR (create_tx IS NULL AND seen_on_chain_at IS NULL))`,
+      [matchId, reason === "claimed"]
+    );
+    if (!rowCount) return false;
     await forgetSubmissions(tx, matchId);
+    return true;
   });
 
 // ---------------------------------------------------------------- anti-cheat

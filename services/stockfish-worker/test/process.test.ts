@@ -58,6 +58,27 @@ describe("stopping", () => {
     return performance.now() - began;
   };
 
+  it("stops a running search on client disconnect and lets the next game through", async () => {
+    const { app, analyze, become } = worker("hang", { JOB_TIMEOUT_MS: "90000" });
+    const searching = vi.spyOn(UciEngine.prototype, "search");
+    const client = new AbortController();
+    try {
+      await app.listen({ host: "127.0.0.1", port: 0 });
+      const response = fetch(`${app.listeningOrigin}/v1/analyze`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(GAME), signal: client.signal,
+      }).catch((error: Error) => error.name);
+      await expect.poll(() => searching.mock.calls.length).toBe(1);
+      become("ok");
+      client.abort();
+      expect(await response).toBe("AbortError");
+      expect((await analyze()).body.status).toBe("CLEAR");
+    } finally {
+      searching.mockRestore();
+      client.abort();
+      await app.close();
+    }
+  }, 8_000);
+
   it("doesn't wait for a game that is being analysed, and hangs up after the answer", async () => {
     const { app, url } = await listen("hang");
     // `fetch` keeps its connection for the next request, as the game server's does.

@@ -146,9 +146,19 @@ export function buildWorker(config: WorkerConfig, options: { logger?: boolean } 
     }
     if (waiting >= config.maxQueue) return reply.code(503).send({ error: "BUSY" });
     waiting++;
-    const signal = AbortSignal.any([stopping.signal, AbortSignal.timeout(config.timeoutMs)]);
+    const disconnected = new AbortController();
+    // The request body is already complete. The response closes early if the caller goes away during the search.
+    const onClose = () => {
+      if (!reply.raw.writableFinished) disconnected.abort();
+    };
+    reply.raw.once("close", onClose);
+    if (reply.raw.destroyed) onClose();
+    const signal = AbortSignal.any([stopping.signal, disconnected.signal, AbortSignal.timeout(config.timeoutMs)]);
     const job = last.then(() => run(parsed.data, game, signal));
-    last = job.finally(() => waiting--);
+    last = job.finally(() => {
+      reply.raw.off("close", onClose);
+      waiting--;
+    });
     return job;
   });
 

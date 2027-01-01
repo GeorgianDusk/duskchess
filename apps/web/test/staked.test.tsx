@@ -2,7 +2,7 @@
 /** §3.4: nobody signs what this browser hasn't checked, and nobody needs the server to get paid. */
 import { encodeDriverJson } from "@dusk-network/connect";
 import type { EscrowView, MatchView } from "@duskchess/protocol";
-import { act } from "react";
+import { act, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { realDriver, type FakeChain } from "../../../packages/escrow-client/test/chain.ts";
 import {
@@ -20,12 +20,13 @@ import {
   TX_HASH,
   WHITE,
 } from "../../../packages/escrow-client/test/fixtures.ts";
+import { ChainProvider } from "../src/chain/context";
 import { navigate } from "../src/lib/route";
 import { checkRecord } from "../src/staked/record";
-import { selfService } from "../src/staked/StakedPanel";
+import { selfService, useHashOnChain } from "../src/staked/StakedPanel";
 import { agreedFor, agreeTo } from "../src/staked/terms";
 import { FakeServer, finished, invite, MATCH, matchView, CODE, uuid } from "./fake-server";
-import { button, cleanUp, click, fakeChain, hasButton, settle, showApp, text, until } from "./render";
+import { button, cleanUp, click, fakeChain, hasButton, heldFetch, pollNow, REGISTRY, settle, show as render, showApp, text, until, type Hold } from "./render";
 
 afterEach(cleanUp);
 
@@ -46,12 +47,12 @@ const staked = (change: Partial<MatchView> = {}, escrow: Partial<EscrowView> = {
 const onChain = (match: Record<string, unknown> | null, change: Partial<FakeChain> = {}): FakeChain =>
   fakeChain({ escrows: { [CONTRACT]: { driver: "phase1", status: STATUS, matches: match ? { [GOLDEN_MATCH_ID]: record(match) } : {} } }, ...change });
 
-async function open(view: MatchView, options: { account?: string; chain?: FakeChain; server?: FakeServer } = {}) {
-  const { account = WHITE, chain = onChain(null), server = new FakeServer() } = options;
+async function open(view: MatchView, options: { account?: string; chain?: FakeChain; server?: FakeServer; hold?: Hold } = {}) {
+  const { account = WHITE, chain = onChain(null), server = new FakeServer(), hold } = options;
   const wallet = fakeWallet({ account });
   server.session = { ...server.session, account };
   server.matches[MATCH] = view;
-  await showApp({ path: `/play/${MATCH}`, server, chain, wallet });
+  await showApp({ path: `/play/${MATCH}`, server, chain, wallet, hold });
   await until(() => document.querySelector(".staked, .ready"));
   return { server, chain, sent: wallet.sent };
 }
@@ -403,6 +404,119 @@ describe("after a staked game", () => {
     expect(document.querySelector("details.verified")?.className).toBe("verified warning");
     expect(document.querySelector(".verified-body .badge")?.className).toBe("badge warning");
     expect(text(document.querySelector("details.verified summary"))).toBe("Checked locally");
+  });
+
+  describe("while the chain hasn't answered about the hash yet", () => {
+    const drawer = (): HTMLElement => document.querySelector<HTMLElement>("details.verified")!;
+    const pill = (): string => text(drawer().querySelector("summary"));
+    /** The game with its record, over a chain that answers about the match only once released. Notes every pill that is shown. */
+    const pending = async (chain: FakeChain) => {
+      let release = (): void => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const shown = new Set<string>();
+      const look = (): void => void (drawer() && shown.add(`${pill()} ${drawer().className.replace("verified ", "")}`));
+      const observer = new MutationObserver(look);
+      observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+      const server = Object.assign(new FakeServer(), { records: { [MATCH]: game.reply } });
+      await open(ended({ settlement: settlement() }), { chain, server, hold: (url) => (url.pathname.endsWith("/get_match") ? gate : undefined) });
+      // The browser is done with its own part, so only the chain is missing.
+      await until(() => text(drawer()).includes("Every move and clock was replayed"));
+      await settle();
+      expect([pill(), drawer().className]).toEqual(["Checking…", "verified neutral"]);
+      expect(text(drawer())).toContain("Comparing it with the hash on chain…");
+      expect(text()).not.toMatch(/Checked locally|isn’t on chain yet|can’t be read right now/);
+      return {
+        /** Lets the chain answer, and gives every pill that was shown from the first moment on. */
+        answer: async (badge: string): Promise<string[]> => {
+          await act(async () => release());
+          await until(() => text(drawer()).includes(badge));
+          await settle();
+          observer.disconnect();
+          return [...shown];
+        },
+      };
+    };
+
+    it("goes from Checking to Verified, and says nothing else on the way", async () => {
+      const { answer } = await pending(onChain({ state: "Verification", verification_at: 1_010, game_hash: hashBytes }));
+      expect(await answer("Record matches the hash on chain")).toEqual(["Checking… neutral", "Verified success"]);
+    });
+
+    it("says that it was checked locally once the chain has no hash, and keeps saying so while it looks again", async () => {
+      const chain = onChain({});
+      const { answer } = await pending(chain);
+      expect(await answer("Its hash isn’t on chain yet")).toEqual(["Checking… neutral", "Checked locally neutral"]);
+      const shown = new Set<string>();
+      const observer = new MutationObserver(() => void shown.add(pill()));
+      observer.observe(drawer(), { subtree: true, childList: true, characterData: true, attributes: true });
+      const reads = (): number => chain.requests.filter((url) => url.pathname.endsWith("/get_match")).length;
+      const before = reads();
+      chain.height = 1_011;
+      await pollNow();
+      await until(() => reads() > before);
+      await settle();
+      expect([pill(), ...shown].filter((each) => each !== "Checked locally")).toEqual([]);
+      // The hash arrives with a later block.
+      chain.escrows[CONTRACT]!.matches = { [GOLDEN_MATCH_ID]: record({ state: "Verification", verification_at: 1_012, game_hash: hashBytes }) };
+      chain.height = 1_012;
+      await pollNow();
+      await until(() => pill() === "Verified");
+      observer.disconnect();
+      expect(shown.has("Checking…")).toBe(false);
+    });
+
+    it("says so with a warning when the chain can't be read", async () => {
+      const { answer } = await pending(onChain({}, { contractDown: true }));
+      expect(await answer("The chain can’t be read right now")).toEqual(["Checking… neutral", "Checked locally warning"]);
+    });
+
+    it("reports an error instead of claiming absent hash for an unregistered contract", async () => {
+      const otherContract = "ff".repeat(32);
+      const otherGame = finished({ chainId: 2, contractId: otherContract, matchId: GOLDEN_MATCH_ID });
+      const unknown: MatchView = { ...otherGame.view, kind: "STAKED", escrow: { ...ESCROW, contractId: otherContract, settlement: settlement() } };
+      await open(unknown, {
+        chain: onChain({}),
+        server: Object.assign(new FakeServer(), { records: { [MATCH]: otherGame.reply } }),
+      });
+      await until(() => text().includes("The chain can’t be read right now"));
+      expect(drawer().className).toBe("verified warning");
+      expect(pill()).toBe("Checked locally");
+      expect(text()).not.toContain("isn’t on chain yet");
+    });
+
+    it("starts over for another match, and takes no hash from the one before", async () => {
+      const first = finished({ chainId: 2, contractId: CONTRACT, matchId: GOLDEN_MATCH_ID });
+      const other = "ab".repeat(32);
+      const seen: ReturnType<typeof useHashOnChain>[] = [];
+      let release = (): void => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let held = false;
+      const Probe = ({ view }: { view: MatchView }) => {
+        seen.push(useHashOnChain(view));
+        return null;
+      };
+      const chain = onChain({ state: "Verification", game_hash: hashBytes });
+      const overrides = { registry: REGISTRY, wallet: fakeWallet().wallet, fetch: await heldFetch(chain, (url) => (held && url.pathname.endsWith("/get_match") ? gate : undefined)) };
+      const view = (escrowMatchId: string): MatchView => ({ ...first.view, kind: "STAKED", escrow: { ...ESCROW, escrowMatchId } });
+      let change = (_: string): void => {};
+      const Page = () => {
+        const [id, setId] = useState(GOLDEN_MATCH_ID);
+        change = setId;
+        return <Probe view={view(id)} />;
+      };
+      await render(<ChainProvider overrides={overrides}><Page /></ChainProvider>);
+      expect(seen[0]).toEqual({ hash: null, error: null, loading: true });
+      await until(() => seen.at(-1)?.hash === gameHash);
+      expect(seen.at(-1)).toEqual({ hash: gameHash, error: null, loading: false });
+      held = true;
+      const from = seen.length;
+      await act(async () => change(other));
+      await settle();
+      expect(new Set(seen.slice(from).map((each) => JSON.stringify(each)))).toEqual(new Set([JSON.stringify({ hash: null, error: null, loading: true })]));
+      await act(async () => release());
+      await until(() => seen.at(-1)?.loading === false);
+      expect(seen.at(-1)).toEqual({ hash: null, error: null, loading: false });
+    });
   });
 
   it("refuses a record whose time control disagrees with the game view", () => {

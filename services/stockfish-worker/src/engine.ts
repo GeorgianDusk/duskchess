@@ -12,7 +12,7 @@ const MATE = 100_000;
 
 /** The move, depth and score of one `info` line, or null for anything that isn't a finished score. */
 export function parseInfo(line: string): (Line & { depth: number; rank: number }) | null {
-  if (!line.startsWith("info ") || /\b(?:lower|upper)bound\b/.test(line)) return null;
+  if (!line.startsWith("info ") || /^info\s+string\b/.test(line) || /\b(?:lower|upper)bound\b/.test(line)) return null;
   const found = /\bdepth (\d+)\b.*?\bmultipv (\d+) .*?\bscore (cp|mate) (-?\d+)\b.*?\bpv ([a-h][1-8][a-h][1-8][qrbn]?)\b/.exec(line);
   if (!found) return null;
   const score = Number(found[4]);
@@ -22,7 +22,7 @@ export function parseInfo(line: string): (Line & { depth: number; rank: number }
 
 /** Extract `depth N` from any UCI `info` line, including bound lines that `parseInfo` ignores. */
 const infoDepth = (line: string): number | null => {
-  if (!line.startsWith("info ") || line.startsWith("info string ")) return null;
+  if (!line.startsWith("info ") || /^info\s+string\b/.test(line)) return null;
   const found = /\bdepth (\d+)\b/.exec(line);
   return found ? Number(found[1]) : null;
 };
@@ -58,34 +58,23 @@ export function collectInfoLines(lines: Iterable<string>, wanted: number): Line[
 export function selectLines(byDepth: ReadonlyMap<number, ReadonlyMap<number, Line>>, wanted: number): Line[] {
   if (byDepth.size === 0 || wanted <= 0) return [];
   const depths = [...byDepth.keys()].sort((a, b) => b - a);
-  const ordered = (map: ReadonlyMap<number, Line>): Line[] => {
+  let best: Line[] = [];
+  for (const depth of depths) {
+    const map = byDepth.get(depth)!;
     const seen = new Set<string>();
     const out: Line[] = [];
-    for (const [, line] of [...map].sort(([a], [b]) => a - b)) {
+    // Only a contiguous prefix starting at exact rank one can represent this depth.
+    for (let rank = 1; rank <= wanted; rank++) {
+      const line = map.get(rank);
+      if (!line) break;
       if (seen.has(line.uci)) continue;
       seen.add(line.uci);
       out.push(line);
-      if (out.length === wanted) break;
     }
-    return out;
-  };
-  const target = Math.min(wanted, Math.max(...depths.map((d) => ordered(byDepth.get(d)!).length)));
-  if (target === 0) return [];
-  for (const depth of depths) {
-    const map = byDepth.get(depth)!;
-    let complete = true;
-    for (let rank = 1; rank <= target; rank++) {
-      if (!map.has(rank)) {
-        complete = false;
-        break;
-      }
-    }
-    if (!complete) continue;
-    const lines = ordered(map);
-    if (lines.length >= target) return lines;
+    if (out.length === wanted) return out;
+    if (out.length > best.length) best = out;
   }
-  const fallback = depths.find((d) => byDepth.get(d)!.has(1)) ?? depths[0]!;
-  return ordered(byDepth.get(fallback)!);
+  return best;
 }
 
 /** What Windows needs to start a program, and what `wsl` needs to find its Linux. */

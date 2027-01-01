@@ -5,7 +5,7 @@
 set -euo pipefail
 umask 077
 
-fail() { printf 'Cloudflare ranges left unchanged: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'Cloudflare refresh failed: %s\n' "$*" >&2; exit 1; }
 
 (( EUID == 0 )) || fail 'run as root'
 env_file=/etc/duskchess/caddy.env
@@ -41,15 +41,23 @@ new=$(mktemp /etc/duskchess/.caddy.env.XXXXXX)
 prev=''
 rollback_needed=0
 cleanup() {
+    local status=$?
     if (( rollback_needed )); then
-        if [[ -n $prev && -f $prev ]]; then
-            mv -T -- "$prev" "$env_file" || true
+        if [[ -n $prev ]]; then
+            if ! mv -T -- "$prev" "$env_file"; then
+                printf 'ERROR: could not restore %s. Recover manually from %s\n' "$env_file" "$prev" >&2
+                status=1
+            fi
+            # A failed restore leaves the backup in place for manual recovery.
             prev=''
-        else
-            rm -f -- "$env_file" || true
+        elif ! rm -f -- "$env_file"; then
+            printf 'ERROR: could not remove new %s after failed refresh\n' "$env_file" >&2
+            status=1
         fi
     fi
-    rm -f -- "$new" "${prev:-}"
+    if [[ -n $new ]]; then rm -f -- "$new"; fi
+    if [[ -n $prev ]]; then rm -f -- "$prev"; fi
+    exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
@@ -75,9 +83,9 @@ systemctl is-active --quiet caddy.service
 active_rc=$?
 set -e
 if (( active_rc == 0 )); then
-    systemctl reload caddy.service || fail 'caddy reload failed; restored previous caddy.env'
+    systemctl reload caddy.service || fail 'caddy reload failed'
 elif (( active_rc != 3 )); then
-    fail "cannot check caddy.service status (exit $active_rc); restored previous caddy.env"
+    fail "cannot check caddy.service status (exit $active_rc)"
 fi
 rollback_needed=0
 echo "Cloudflare ranges updated (${#ranges[@]})."

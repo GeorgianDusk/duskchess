@@ -22,6 +22,7 @@ import {
   loadMatch,
   loadSubmissions,
   markReturned,
+  markSeenOnChain,
   relayedCalls,
   relayedMatches,
   releaseJob,
@@ -147,7 +148,7 @@ export class SettlementWorker {
   /** Our token may ask how the signer is and may not sign. Its status alone can look fine all the same. */
   #mayNotSign: string | null = null;
   /** Stable pagination cursor across reclaim ticks so sub-minimum or stuck rows cannot starve later bindings. */
-  #reclaimAfter: { updatedAt: Date; matchId: string } | null = null;
+  #reclaimAfter: { updatedAtCursor: string; matchId: string } | null = null;
 
   constructor(deps: WorkerDeps) {
     this.#deps = deps;
@@ -171,6 +172,21 @@ export class SettlementWorker {
   /** The margin that jobs may be made with, or null while it hasn't been compared with the contract's. */
   get marginBlocks(): number | null {
     return this.#marginVerified ? this.#deps.outageMarginBlocks : null;
+  }
+
+  /** The transport aborts real requests. Also release a lease promptly if an SDK read is stalled outside fetch. */
+  async #read<T>(read: () => Promise<T>): Promise<T> {
+    const { signal } = this.#deps;
+    if (!signal) return read();
+    signal.throwIfAborted();
+    let abort!: () => void;
+    const stopped = new Promise<never>((_, reject) => { abort = () => reject(signal.reason); });
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      return await Promise.race([read(), stopped]);
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
   }
 
   /** Whether there is a gas account, and how much of its day is used up. Asks the database, so it fails when that is gone. */
@@ -277,26 +293,29 @@ export class SettlementWorker {
       if (signal?.aborted) break;
       completed++;
       try {
-        const tip = await staked.chain.tip();
-        const match = await staked.chain.match(binding.escrow_match_id.toString("hex"));
+        const tip = await this.#read(() => staked.chain.tip());
+        const match = await this.#read(() => staked.chain.match(binding.escrow_match_id.toString("hex")));
         if (!match) {
           // Only bindings with no confirmed creation and never observed on chain can age out as never-deposited;
           // if `create_tx` is set or the match was already seen on chain, a `null` read means a lagging node.
           if (
             binding.create_tx === null &&
+            binding.seen_on_chain_at === null &&
             !this.#seenOnChain.has(binding.match_id) &&
             this.#deps.clock.wallMs() - binding.updated_at.getTime() > NEVER_DEPOSITED_CUTOFF_MS
           ) {
-            await markReturned(db, binding.match_id);
-            this.#forget(binding.match_id);
+            if (await markReturned(db, binding.match_id, "never-deposited")) this.#forget(binding.match_id);
           }
           continue;
         }
-        if (this.#seenOnChain.size < 10_000) this.#seenOnChain.add(binding.match_id);
+        if (!this.#seenOnChain.has(binding.match_id)) {
+          await markSeenOnChain(db, binding);
+          if (this.#seenOnChain.size < 10_000) this.#seenOnChain.add(binding.match_id);
+        }
         if (match.state === "Claimed") {
           // The block that paid it back can still be reverted, and nobody would look at this match again.
           if (!(await this.#isFinal(binding, match, "payout"))) continue;
-          await markReturned(db, binding.match_id);
+          await markReturned(db, binding.match_id, "claimed");
           this.#forget(binding.match_id);
           continue;
         }
@@ -311,7 +330,7 @@ export class SettlementWorker {
     }
     if (completed === RECLAIM_BATCH) {
       const last = batch[batch.length - 1]!;
-      this.#reclaimAfter = { updatedAt: last.updated_at, matchId: last.match_id };
+      this.#reclaimAfter = { updatedAtCursor: last.updated_at_cursor, matchId: last.match_id };
     } else if (!signal?.aborted) {
       this.#reclaimAfter = null;
     }
@@ -326,9 +345,10 @@ export class SettlementWorker {
     const escrowId = binding.escrow_match_id.toString("hex");
     const gameHash = job.game_hash.toString("hex");
     // The tip comes first, so a height in the match is only called final if it already was before it was read.
-    const tip = await chain.tip();
-    const match = await chain.match(escrowId);
+    const tip = await this.#read(() => chain.tip());
+    const match = await this.#read(() => chain.match(escrowId));
     if (!match) throw new HaltError("the contract has no such match");
+    await markSeenOnChain(db, binding);
 
     if (refunded(match) || (open(match) && tip.height >= match.settlementDeadline)) return this.#expire(job, binding, match);
     const cutoff = tip.height >= BigInt(job.review_cutoff);
@@ -470,7 +490,7 @@ export class SettlementWorker {
 
   /** With another margin than the contract's, every review would end at the wrong block. */
   async #checkMargin(): Promise<void> {
-    const problem = marginProblem(await this.#deps.staked!.chain.status(), this.#deps.outageMarginBlocks);
+    const problem = marginProblem(await this.#read(() => this.#deps.staked!.chain.status()), this.#deps.outageMarginBlocks);
     if (problem) throw new HaltError(problem);
     // The contract never changes it, so once is enough.
     this.#marginVerified = true;
@@ -541,7 +561,7 @@ export class SettlementWorker {
     let failures = 0;
     if (before) {
       await this.#note(before);
-      const tx = await chain.transaction(before.txHash);
+      const tx = await this.#read(() => chain.transaction(before.txHash));
       const waited = elapsedMs(before.atNs, clock.nowNs()) >= this.#timing.resendMs;
       // It is in a block and worked, so the match was read just before that. If the block is replaced, `tx` is null again.
       if (tx?.error === null && !(tx.isFinal && waited)) return null;
@@ -564,6 +584,7 @@ export class SettlementWorker {
       throw error;
     });
     await this.#nonces;
+    this.#deps.signal?.throwIfAborted();
     const { txHash, nonce } = await relayer.submit(call, { lost });
     const sent = { key, matchId, fn: call.fn, txHash, nonce, failures, atNs: clock.nowNs(), saved: false };
     // In memory first: if it can't be stored, this process at least knows what it sent.
@@ -591,7 +612,7 @@ export class SettlementWorker {
   /** Transactions of an earlier process may still be waiting. The node doesn't count those, and their nonces aren't free. */
   async #reserveNonces(relayer: Relayer): Promise<void> {
     for (const { txHash, nonce } of await loadSubmissions(this.#deps.db)) {
-      if (nonce !== null && (await this.#deps.staked!.chain.transaction(txHash))?.isFinal !== true) relayer.taken(nonce);
+      if (nonce !== null && (await this.#read(() => this.#deps.staked!.chain.transaction(txHash)))?.isFinal !== true) relayer.taken(nonce);
     }
   }
 
@@ -615,7 +636,7 @@ export class SettlementWorker {
     const count = async (): Promise<{ inBlocks: number; final: number }> => {
       let [inBlocks, final] = [0, 0];
       for (const hash of new Set([...known, ...search.hashes])) {
-        const tx = await chain.transaction(hash);
+        const tx = await this.#read(() => chain.transaction(hash));
         if (tx?.error === null) {
           inBlocks++;
           if (tx.isFinal === true) final++;
@@ -637,12 +658,12 @@ export class SettlementWorker {
     const { chain } = this.#deps.staked!;
     const first = [match.createdAt, match.fundedAt, match.verificationAt].reduce((a, b) => (a > b ? a : b));
     // Read after the match, so the block that did it can't be above this.
-    const { height: tip } = await chain.tip();
+    const { height: tip } = await this.#read(() => chain.tip());
     let left = SEARCH_BLOCKS;
     const goOn = (): boolean => left > 0 && search.hashes.size < needed;
     const look = async (height: bigint): Promise<void> => {
       left--;
-      for (const hash of await findCalls(chain, height, DONE_BY[effect], escrowId)) search.hashes.add(hash);
+      for (const hash of await this.#read(() => findCalls(chain, height, DONE_BY[effect], escrowId))) search.hashes.add(hash);
     };
     // Reserve half of every poll's budget for historical progress so fast block advancement can't starve older claims.
     const recentCap = Math.floor(SEARCH_BLOCKS / 2);

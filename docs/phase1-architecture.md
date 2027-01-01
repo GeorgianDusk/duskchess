@@ -208,7 +208,7 @@ The private [referee daemon](../crates/referee-signer/src/daemon.rs) checks the 
 |---|---|---|
 | `POST /v1/verify` | `{ matchId, record }` | `{ gameHash, signature }` |
 | `POST /v1/settle` | `{ matchId, record, outcome }` | `{ gameHash, signature }` |
-| `GET /v1/status` | â€“ | `{ refereePk, contractId, journalEntries, nodeTip }` |
+| `GET /v1/status` | â€“ | `{ refereePk, contractId, journalEntries, journalHead, nodeTip, role }` |
 
 `matchId` is 64 hex characters, `record` is the base64 of the exact [Â§4](#4-canonical-game_hash) bytes, `signature` is base58. **The caller never supplies a hash or raw bytes to sign.**
 
@@ -223,6 +223,8 @@ The private [referee daemon](../crates/referee-signer/src/daemon.rs) checks the 
 7. `Referee::sign` applies the journal, the 6-block margin and the local signature check, as in Phase 0.
 
 Restrict the daemon to the private network. The optional status token authorizes only `GET /v1/status`. Repeating an accepted signing request returns the same signature.
+
+`journalHead` is the SHA-256 of the journal file's exact bytes, as 64 hex characters. It changes with every new decision, so it also tells apart two journals with the same `journalEntries`. It is exposed for monitoring and for checking a backup or a restored volume against the running signer. Nothing signs or settles by it. `role` is the kind of token that asked, `signer` or `status`.
 
 **Start-up refuses to serve if** the journal is missing, belongs to another key, or can't be parsed, if the contract's `referee_pk` isn't this key, or if the node isn't on chain 2.
 

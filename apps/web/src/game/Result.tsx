@@ -25,9 +25,11 @@ function useRecord(view: Ended) {
     ? !check.ok || differs
       ? "bad"
       : chainPending
-        ? onChain.error !== null
-          ? "chain_unread"
-          : "local"
+        ? onChain.loading
+          ? "checking"
+          : onChain.error !== null
+            ? "chain_unread"
+            : "local"
         : "verified"
     : loaded.error
       ? "unread"
@@ -36,7 +38,7 @@ function useRecord(view: Ended) {
 }
 
 const SUMMARY = {
-  checking: { text: "Checking…", tone: "warning", icon: "reset" },
+  checking: { text: "Checking…", tone: "neutral", icon: "reset" },
   unread: { text: "Not checked", tone: "warning", icon: "alert" },
   local: { text: "Checked locally", tone: "neutral", icon: "check" },
   chain_unread: { text: "Checked locally", tone: "warning", icon: "alert" },
@@ -131,6 +133,8 @@ export function Result({ view }: { view: Ended }) {
                 <Badge tone="success">Record matches the hash on chain</Badge>
               ) : differs ? (
                 <Badge tone="danger">Record differs from the hash on chain</Badge>
+              ) : onChain.loading ? (
+                <Badge tone="neutral">Comparing it with the hash on chain…</Badge>
               ) : (
                 <Badge tone={onChain.error ? "warning" : "neutral"}>
                   {onChain.error ? "The chain can’t be read right now" : "Its hash isn’t on chain yet"}

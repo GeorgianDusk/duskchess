@@ -44,6 +44,7 @@ import {
   heartbeat,
   justEndedMatches,
   loadMatch,
+  recordListening,
   Refused,
   repairJobs,
   runnableMatches,
@@ -73,8 +74,8 @@ const REQUEST_MS = 15_000;
 const KEEP_ALIVE_MS = 5_000;
 /** How long a stop waits for clients to hang up by themselves. */
 const GOODBYE_MS = 500;
-/** Bound how long shutdown waits for background loops before closing the HTTP server and pool. */
-const SHUTDOWN_LOOPS_MS = 20_000;
+/** One safety deadline for the listener, background work (including broadcasts) and the pool. */
+const SHUTDOWN_MS = 25_000;
 
 /** What production builds from the configuration, and tests replace. */
 export type Services = Readonly<{
@@ -85,7 +86,7 @@ export type Services = Readonly<{
   timing?: Partial<WorkerTiming>;
   /** Shared abort controller cancelled as soon as `stop()` begins. */
   shutdown?: AbortController;
-  /** Called once if another process takes over. This one has already stopped serving. */
+  /** Called once after the fenced process drains or reaches its shutdown deadline. */
   onFenced?: () => void;
   /** True writes to stdout. Tests take the lines themselves. */
   logger?: boolean | Readonly<{ write(line: string): void }>;
@@ -157,13 +158,18 @@ export async function startServer(config: ServerConfig, services: Services = {})
   const { epoch, downMs } = await takeOver(db);
   const bootNs = clock.nowNs();
   let listening = false;
+  let listenNs = bootNs;
   let listenDownMs = downMs;
   log.info({ epoch: String(epoch), downMs }, "this process owns the live games");
 
   // ------------------------------------------------------------ parts
 
   const logFailure = (what: string) => (error: unknown) => log.error({ err: error }, what);
-  const background = (what: string, work: Promise<unknown>): void => void work.catch(logFailure(what));
+  const pending = new Set<Promise<unknown>>();
+  const background = (what: string, work: Promise<unknown>): void => {
+    const task = work.catch(logFailure(what)).finally(() => pending.delete(task));
+    pending.add(task);
+  };
   const limiter = new RateLimiter(clock);
   const cooldowns = new Cooldowns(clock);
   const spectators = new Spectators(clock, (matchId, frame) => {
@@ -789,29 +795,37 @@ export async function startServer(config: ServerConfig, services: Services = {})
         for (const socket of app.websocketServer.clients) socket.terminate();
         app.server.closeAllConnections();
       });
-      let cancelWait = (): void => {};
-      const timedOut = new Promise<void>((done) => (cancelWait = clock.after(SHUTDOWN_LOOPS_MS, done)));
-      // Close the HTTP/WS listener concurrently with draining background loops so no new work is accepted while stopping.
-      await Promise.all([
-        app.close().finally(hangUp),
-        Promise.race([Promise.all(loops.map((each) => each.stop())), timedOut]).finally(cancelWait),
-      ]);
-      await db.end();
+      const drain = async (): Promise<void> => {
+        // A broadcast already in flight must be able to save its hash and nonce before the pool closes.
+        await Promise.all([
+          app.close().finally(hangUp).catch(logFailure("closing listener")),
+          ...loops.map((each) => each.stop()),
+          ...pending,
+        ]);
+        await db.end();
+      };
+      let cancelDeadline = (): void => {};
+      const deadline = new Promise<void>((done) => {
+        cancelDeadline = clock.after(SHUTDOWN_MS, () => {
+          log.error("shutdown deadline reached");
+          done();
+        });
+      });
+      await Promise.race([drain().catch(logFailure("draining server")), deadline]).finally(cancelDeadline);
+      if (lost) services.onFenced?.();
     })());
   const fenced = (): void => {
     if (lost || stopping) return;
     lost = true;
     log.error("another process owns the live games now, so this one stops");
-    quiet();
-    services.onFenced?.();
-    queueMicrotask(() => void stop().catch(logFailure("stopping after fencing")));
+    void stop().catch(logFailure("stopping after fencing"));
   };
 
   /**
    * Finds matches that fell between two steps, because the answer to a statement that was stored got lost on its way
    * here. Both players are bound to such a match, and without this only a restart would let them go.
    */
-  const unreadable = new Set<string>();
+  const unreadable = new Map<string, bigint>();
   const bootDownMs = new Map<string, number>();
   const reconcile = async (): Promise<void> => {
     if (worker.marginBlocks !== null) await repairJobs(db, worker.marginBlocks);
@@ -822,34 +836,44 @@ export async function startServer(config: ServerConfig, services: Services = {})
       if (!unreadable.has(id)) log.warn({ matchId: id, phase }, "nobody was running this match");
       try {
         const pendingDown = bootDownMs.get(id);
-        const effectiveDown =
-          pendingDown !== undefined ? (listening ? Math.max(pendingDown, listenDownMs) : downMs + elapsedMs(bootNs, clock.nowNs())) : 0;
+        const now = clock.nowNs();
+        const effectiveDown = pendingDown === undefined
+          ? elapsedMs(unreadable.get(id) ?? now, now)
+          : Math.max(pendingDown + elapsedMs(bootNs, now), listening ? listenDownMs + elapsedMs(listenNs, now) : 0);
         const deferTimer = !listening;
         if (phase !== "LIVE") await coordinator!.adopt(id);
         // No move yet, so it may have waited for longer than its stakes allow.
-        else if (kind === "STAKED" && ply === 0 && coordinator && !outage_abort && effectiveDown <= MAX_OUTAGE_MS) {
-          await coordinator.startLive(id, pendingDown !== undefined ? { downMs: effectiveDown, deferTimer } : undefined);
+        else if (kind === "STAKED" && ply === 0 && coordinator) {
+          if (outage_abort || effectiveDown > MAX_OUTAGE_MS) await matches.abort(id);
+          else await coordinator.startLive(id, pendingDown !== undefined ? { downMs: effectiveDown, deferTimer } : undefined);
         } else await matches.adopt(id, effectiveDown, { deferTimer });
         bootDownMs.delete(id);
+        unreadable.delete(id);
       } catch (error) {
         // The next look tries again. One that can never be read is an error once, and not every 10 s.
         log[unreadable.has(id) ? "debug" : "error"]({ err: error, matchId: id }, "couldn't take on a match");
-        unreadable.add(id);
+        if (!unreadable.has(id)) unreadable.set(id, clock.nowNs());
       }
     }
   };
 
-  app.addHook("onListen", async () => {
-    if (lost || stopping) return;
-    // Stamp `alive_at` once the listener is open so repeated failed boots before listen() accumulate downtime.
-    const ours = await heartbeat(db, epoch).catch((error: unknown) => {
+  let listenerOpen = false;
+  let recordingListen = false;
+  const finishStartup = async (): Promise<void> => {
+    if (lost || stopping || recordingListen || listening) return;
+    recordingListen = true;
+    const total = await recordListening(db, epoch, downMs + elapsedMs(bootNs, clock.nowNs())).catch((error: unknown) => {
       if (isOutage(error)) matches.onDbOutage();
       logFailure("recording startup heartbeat")(error);
-      return true;
+      return undefined;
     });
-    if (!ours) return fenced();
+    recordingListen = false;
+    if (total === undefined || stopping || lost) return; // Retry on the next heartbeat without opening the gate.
+    if (total === null) return fenced();
     listening = true;
-    listenDownMs = downMs + elapsedMs(bootNs, clock.nowNs());
+    listenNs = clock.nowNs();
+    listenDownMs = total;
+    matches.onDbRecovered();
     matches.onListen(listenDownMs);
     // People whose tables were open (including tables reopened from READY_CHECK during startup recovery)
     // get 20 s to reconnect once the listener is open.
@@ -859,6 +883,10 @@ export async function startServer(config: ServerConfig, services: Services = {})
         for (const id of absent) if (!stopping && !lost && !hub.isOnline(id)) background("closing a table", lobby.closeFor(id));
       });
     }
+  };
+  app.addHook("onListen", async () => {
+    listenerOpen = true;
+    await finishStartup();
   });
 
   if (worker.marginBlocks !== null) await repairJobs(db, worker.marginBlocks);
@@ -876,12 +904,13 @@ export async function startServer(config: ServerConfig, services: Services = {})
         return matches.recover(match, downMs, { deferTimer: true });
       };
       await resumeLive().then(() => bootDownMs.delete(match.id), logFailure(`match ${match.id} couldn't be taken over`));
-    } else if (coordinator) await coordinator.resume(match);
+    } else if (coordinator) await coordinator.resume(match, true);
     else log.error({ matchId: match.id }, "a staked match is waiting, but staked play isn't configured");
   }
 
   loop("the heartbeat", 5_000, async () => {
-    if (!listening || lost || stopping) return;
+    if (!listenerOpen || lost || stopping) return;
+    if (!listening) return finishStartup();
     const ours = await heartbeat(db, epoch).catch((error: unknown) => {
       if (isOutage(error)) matches.onDbOutage();
       throw error;

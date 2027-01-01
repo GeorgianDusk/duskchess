@@ -8,11 +8,11 @@ import type { Spectators } from "./spectators.ts";
 import {
   cancelPinnedSeeks,
   cancelSeek,
-  cancelSeeksForSession,
   claimSeat,
   createSeek,
   expireSeeks,
   openSeeks,
+  openSeekForSession,
   Refused,
   seekBy,
   type Claimed,
@@ -48,8 +48,8 @@ export class Lobby {
   readonly #open = new Map<string, SeekWithHandle>();
   /** Highest closed version seen per seek ID, so a stale `openSeeks` read cannot resurrect a cancelled or matched seek. */
   readonly #closed = new Map<string, number>();
-  /** Offline sessions whose disconnect table cancellation failed transiently and should be retried on reconcile. */
-  readonly #pendingClose = new Set<string>();
+  /** Reconnecting invalidates any in-flight lookup and retries for this particular disconnect. */
+  readonly #pendingClose = new Map<string, symbol>();
   #liveTimer: (() => void) | null = null;
   /** What everyone in the lobby was last told. */
   #publicStaked: boolean;
@@ -165,18 +165,19 @@ export class Lobby {
 
   /** The visitor has been away for 20 s. Cancel directly in PostgreSQL so even lost-ack seeks close cleanly. */
   async closeFor(sessionId: string): Promise<void> {
-    if (this.#deps.hub.isOnline(sessionId)) {
-      this.#pendingClose.delete(sessionId);
-      return;
-    }
-    try {
-      const closed = await cancelSeeksForSession(this.#deps.db, sessionId);
-      this.#pendingClose.delete(sessionId);
-      for (const row of closed) this.remove(row);
-    } catch (error) {
-      if (!this.#deps.hub.isOnline(sessionId)) this.#pendingClose.add(sessionId);
-      throw error;
-    }
+    if (this.#deps.hub.isPresent(sessionId)) return;
+    const generation = Symbol();
+    this.#pendingClose.set(sessionId, generation);
+    await this.#evict(sessionId, generation);
+  }
+
+  async #evict(sessionId: string, generation: symbol): Promise<void> {
+    const { db } = this.#deps;
+    const seek = await openSeekForSession(db, sessionId);
+    if (this.#pendingClose.get(sessionId) !== generation) return;
+    const closed = seek && await cancelSeek(db, seek.id, sessionId);
+    if (closed) this.remove(closed);
+    if (this.#pendingClose.get(sessionId) === generation) this.#pendingClose.delete(sessionId);
   }
 
   async sweep(): Promise<void> {
@@ -186,14 +187,8 @@ export class Lobby {
 
   /** Reconcile missing open seeks, closures and profile changes when a database reply was lost. */
   async dropClosed(): Promise<void> {
-    const { db, hub } = this.#deps;
-    for (const sessionId of [...this.#pendingClose]) {
-      if (hub.isOnline(sessionId)) {
-        this.#pendingClose.delete(sessionId);
-        continue;
-      }
-      await this.closeFor(sessionId);
-    }
+    const { db } = this.#deps;
+    for (const [sessionId, generation] of [...this.#pendingClose]) await this.#evict(sessionId, generation);
     const open = new Set<string>();
     for (const seek of await openSeeks(db)) {
       open.add(seek.id);
@@ -226,17 +221,19 @@ export class Lobby {
 
   /** Adds a table to everyone's list, or updates it. A private one appears only to its owner. */
   show(seek: SeekWithHandle): void {
+    if (seek.version <= (this.#closed.get(seek.id) ?? 0) || seek.version <= (this.#open.get(seek.id)?.version ?? 0)) return;
     const isNew = !this.#open.has(seek.id);
-    if (seek.version > (this.#closed.get(seek.id) ?? 0)) this.#closed.delete(seek.id);
+    this.#closed.delete(seek.id);
     this.#open.set(seek.id, seek);
     if (this.#mayList(seek)) this.#deps.hub.toLobby("lobby.seek.upsert", seekCard(seek), this.#audience(seek));
     if (isNew) this.#tellOwner(seek);
   }
 
   remove({ id, version }: { id: string; version: number }): void {
-    if (this.#closed.size >= 2_000 && !this.#closed.has(id)) this.#closed.delete(this.#closed.keys().next().value!);
-    this.#closed.set(id, Math.max(this.#closed.get(id) ?? 0, version));
     const seek = this.#open.get(id);
+    if (version <= (this.#closed.get(id) ?? 0) || version <= (seek?.version ?? 0)) return;
+    if (this.#closed.size >= 2_000 && !this.#closed.has(id)) this.#closed.delete(this.#closed.keys().next().value!);
+    this.#closed.set(id, version);
     if (!seek) return;
     this.#open.delete(id);
     if (this.#mayList(seek)) this.#deps.hub.toLobby("lobby.seek.remove", { seekId: id, version }, this.#audience(seek));

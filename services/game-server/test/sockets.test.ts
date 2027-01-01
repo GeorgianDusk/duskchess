@@ -1,5 +1,6 @@
 /** Pings, floods, broken frames, the places kept for players, and one visitor with several pages open. */
 import type { ServerMessageOf } from "@duskchess/protocol";
+import { TERMINATION } from "@duskchess/game-record";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FRAMES, hasRoom, LIMITS, TokenBucket } from "../src/limits.ts";
@@ -216,6 +217,81 @@ describe("a visitor with two pages open", () => {
 });
 
 describe("time-sensitive move ordering", () => {
+  /** Open a real second connection, holding only its post-upgrade cookie check. Pings still flush receipts. */
+  async function revalidating(client: Client) {
+    const db = server.db as unknown as { query: (...args: unknown[]) => Promise<unknown> };
+    const { query } = db;
+    let checks = 0;
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    db.query = async (...args) => {
+      if (String(args[0]).includes("FROM sessions WHERE token_hash = $1") && ++checks === 2) await waiting;
+      return query.apply(server.db, args);
+    };
+    try {
+      const tab = await tabOf(client);
+      await expect.poll(() => checks).toBe(2);
+      return { tab, release };
+    } finally {
+      db.query = query;
+    }
+  }
+
+  it("does not let White's obsolete timer flag Black while Black's timely reply is revalidating", async () => {
+    const { white, black, matchId } = await seat(server, { time: "1+0" });
+    await play(white, black, matchId, "e2e4 e7e5 g1f3");
+    await server.clock.advance(58_000);
+    await black.move(matchId, 4, "b8c6");
+    const w = await revalidating(white);
+    const offer = await revalidating(black);
+    const reply = await revalidating(black);
+    try {
+      await server.clock.advance(58_000);
+      const moving = w.tab.move(matchId, 5, "f1c4");
+      await w.tab.send("ping");
+      const drawing = offer.tab.send("match.draw_offer", { matchId, action: "offer" });
+      await offer.tab.send("ping");
+      await server.clock.advance(2_100); // White's flag callback waits for both reservations.
+      w.release();
+      await moving;
+      const responding = reply.tab.move(matchId, 6, "g8f6");
+      await reply.tab.send("ping");
+      await server.clock.advance(2_100); // Black's own timer must also wait for the reply.
+      offer.release();
+      await drawing;
+      await offer.tab.send("match.state", { matchId });
+      reply.release();
+      await responding;
+      expect((await white.on("match.move", (m) => m.ply === 6)).d.uci).toBe("g8f6");
+      await white.send("match.resign", { matchId });
+    } finally {
+      w.release();
+      offer.release();
+      reply.release();
+    }
+  }, 30_000);
+
+  it("preserves a 45 s abandonment when a timely action delays adjudication past the reconnect", async () => {
+    const { white, black, matchId } = await seat(server);
+    await play(white, black, matchId, "e2e4 e7e5");
+    const offer = await revalidating(white);
+    try {
+      await black.leave();
+      await server.clock.advance(44_850); // leave() also waits 30 ms for the server to observe the close.
+      const drawing = offer.tab.send("match.draw_offer", { matchId, action: "offer" });
+      await offer.tab.send("ping");
+      await server.clock.advance(200);
+      expect(white.last("match.state")?.d.end).toBeNull();
+      await black.connect();
+      await black.send("ping");
+      offer.release();
+      await drawing;
+      expect((await white.on("match.state", (s) => !!s.end)).d.end).toMatchObject({ result: 1, termination: TERMINATION.ABANDONMENT });
+    } finally {
+      offer.release();
+    }
+  });
+
   it("admits a timely move even if a reconnecting socket's initial session recheck crosses the flag deadline", async () => {
     const { white, black, matchId } = await seat(server, { time: "1+0" });
     await play(white, black, matchId, "e2e4 e7e5");

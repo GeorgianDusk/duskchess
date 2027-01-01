@@ -197,6 +197,19 @@ it("reads real info lines and nothing else", () => {
   expect(parseInfo("info string NNUE evaluation using nn-5af11540bbfe.nnue")).toBeNull();
 });
 
+it("ignores diagnostics that quote an otherwise valid PV", () => {
+  const diagnostic = "info string depth 99 multipv 1 score cp 999 pv e2e4";
+  expect(parseInfo(diagnostic)).toBeNull();
+  expect(collectInfoLines([diagnostic, "info depth 1 multipv 1 score cp 1 pv g1f3"], 3)).toEqual([{ uci: "g1f3", cp: 1 }]);
+});
+
+it.each(["upperbound", "lowerbound"])("does not promote a runner-up if rank one is only a %s", (bound) => {
+  expect(collectInfoLines([
+    `info depth 12 multipv 1 score cp 40 ${bound} pv b1c3`,
+    "info depth 12 multipv 2 score cp 35 pv g1f3",
+  ], 3)).toEqual([]);
+});
+
 it("prefers the highest complete MultiPV depth over a partial higher depth", () => {
   const byDepth = new Map([
     [

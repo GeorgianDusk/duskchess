@@ -73,6 +73,7 @@ type Live = {
   /** Received player actions waiting for auth or earlier-received actions before entering `lock`. */
   readonly pending: Set<PendingAction>;
   retryMs: number;
+  timerGen: number;
   cancelTimer: () => void;
 };
 
@@ -125,7 +126,7 @@ export class MatchManager {
     if (this.#stopped || this.#listening) return;
     this.#listening = true;
     for (const live of this.#live.values()) {
-      if (live.waiting && live.paused && !live.over) {
+      if (live.paused && !live.over) {
         if (totalDownMs > MAX_OUTAGE_MS) live.lost = true;
         this.#later(live);
       }
@@ -244,7 +245,7 @@ export class MatchManager {
     this.#outageNs = this.#deps.clock.nowNs();
     this.#deps.log.warn({ games: this.#live.size }, "the database is away, so every game is paused");
     for (const live of this.#live.values()) {
-      live.cancelTimer();
+      this.#cancelTimer(live);
       const running = !live.paused;
       // A game that is over keeps its result, and only waits for it to be stored.
       if (!live.over) live.paused = true;
@@ -335,6 +336,7 @@ export class MatchManager {
         if (!next) throw new Refused("ILLEGAL_MOVE");
 
         if (!(await this.#commit(live, next, d.clientMoveId))) throw new Refused("MATCH_OVER");
+        this.#cancelTimer(live);
         live.game.play(next);
         live.seen.set(d.clientMoveId, next.ply);
         ack();
@@ -399,10 +401,14 @@ export class MatchManager {
   presence(sessionId: string, awayNs: bigint | null): void {
     const live = this.#bySession.get(sessionId);
     if (!live) return;
+    const receivedNs = this.#deps.clock.nowNs();
     void live.lock
       .run(async () => {
         if (live.over) return;
         const color = this.#colorOf(live, sessionId);
+        // A timer can still be waiting for a timely action. A later reconnect cannot undo that deadline.
+        const since = live.seats[color].awayNs;
+        if (!live.paused && live.game.charged && since !== null && receivedNs >= since + nsOf(ABANDON_MS)) return;
         // A silent connection is noticed late. If the clocks stood still in between, that time isn't theirs.
         live.seats[color].awayNs = awayNs !== null && awayNs < live.resumedNs ? live.resumedNs : awayNs;
         if (live.paused) {
@@ -420,7 +426,7 @@ export class MatchManager {
   stop(): void {
     this.#stopped = true;
     for (const live of this.#live.values()) {
-      live.cancelTimer();
+      this.#cancelTimer(live);
       for (const entry of [...live.pending]) entry.release();
     }
     this.#live.clear();
@@ -460,6 +466,7 @@ export class MatchManager {
       unstored: null,
       pending: new Set(),
       retryMs: RETRY_RESULT_MS,
+      timerGen: 0,
       cancelTimer: () => {},
     };
     this.#live.set(row.id, live);
@@ -526,8 +533,9 @@ export class MatchManager {
   /** How long the player to move has been thinking at `atNs`. If that was too long, the game ends here. */
   async #timeUsed(live: Live, atNs: bigint): Promise<number> {
     const used = elapsedMs(live.turnNs, atNs);
-    if (used >= live.game.limitMs) {
-      const ended = await this.#finish(live, live.game.timeUp(), live.game.limitMs, true);
+    const deadline = this.#deadline(live);
+    if (atNs >= deadline.atNs) {
+      const ended = await this.#finish(live, deadline.end, elapsedMs(live.turnNs, deadline.atNs), true);
       throw new Refused(ended ? "MATCH_OVER" : "SERVER_RESTARTING");
     }
     return used;
@@ -667,19 +675,22 @@ export class MatchManager {
     if (live.over || this.#stopped) return;
     if (live.unstored) await this.#finish(live, live.unstored.end, live.unstored.tailMs);
     else if (live.lost) await this.#finish(live, ABORT, 0);
-    else if (this.#outageNs !== null || !live.paused) return;
+    else if (!this.#listening || this.#outageNs !== null || !live.paused) return;
     else if (live.waiting && !this.#bothHere(live)) {
       // After a restart the clocks start once both players are back, or after 60 s.
-      live.cancelTimer();
+      this.#cancelTimer(live);
+      const gen = live.timerGen;
       live.cancelTimer = this.#deps.clock.after(RESUME_WAIT_MS, () => {
-        void live.lock.run(async () => this.#resume(live)).catch((error: unknown) => this.#failed(live, error));
+        void live.lock.run(async () => {
+          if (live.timerGen === gen) this.#resume(live);
+        }).catch((error: unknown) => this.#failed(live, error));
       });
     } else this.#resume(live);
   }
 
   /** Starts or restarts the clock of the player to move. Not while the database is away: `#goOn` does it then. */
   #resume(live: Live): void {
-    if (live.over || live.lost || live.unstored || this.#stopped || this.#outageNs !== null) return;
+    if (!this.#listening || live.over || live.lost || live.unstored || this.#stopped || this.#outageNs !== null) return;
     this.#restartClocks(live);
     this.#arm(live);
     this.#announce(live);
@@ -687,6 +698,7 @@ export class MatchManager {
 
   /** The clocks have stood still until now. Nobody is charged for that time, or for having been away during it. */
   #restartClocks(live: Live): void {
+    this.#cancelTimer(live);
     live.paused = live.waiting = false;
     live.turnNs = this.#deps.clock.nowNs();
     this.#resetAbsences(live);
@@ -695,7 +707,10 @@ export class MatchManager {
   /** Count absences from when clocks start, including silence the next heartbeat will report. */
   #resetAbsences(live: Live): void {
     live.resumedNs = live.turnNs;
-    for (const color of COLORS) if (live.seats[color].awayNs !== null) live.seats[color].awayNs = live.turnNs;
+    for (const color of COLORS) {
+      const seat = live.seats[color];
+      seat.awayNs = this.#deps.hub.isOnline(seat.sessionId) ? null : live.turnNs;
+    }
   }
 
   /** When the game ends if nobody does anything, and how. */
@@ -710,9 +725,16 @@ export class MatchManager {
     }, flag);
   }
 
-  #arm(live: Live): void {
+  #cancelTimer(live: Live): void {
+    // clearTimeout cannot retract a callback already waiting for reservations or the match lock.
+    live.timerGen++;
     live.cancelTimer();
+  }
+
+  #arm(live: Live): void {
+    this.#cancelTimer(live);
     if (live.over || live.paused || this.#stopped) return;
+    const gen = live.timerGen;
     const { clock } = this.#deps;
     const targetNs = this.#deadline(live).atNs;
     const left = Number(targetNs - clock.nowNs()) / 1e6;
@@ -720,6 +742,7 @@ export class MatchManager {
       const check = async (): Promise<void> => {
         await this.#waitEarlierPending(live, targetNs, 0);
         await live.lock.run(async () => {
+          if (live.timerGen !== gen) return;
           if (live.over || live.paused || this.#stopped) return;
           const { atNs, end } = this.#deadline(live);
           // A move, or a player coming back, may have beaten the timer.
@@ -741,7 +764,7 @@ export class MatchManager {
     const { db, clock, hub, epoch, spectators, marginBlocks, log } = this.#deps;
     const matchId = live.row.id;
     live.over = true;
-    live.cancelTimer();
+    this.#cancelTimer(live);
     let gameHash: string;
     try {
       const finished = live.game.finish(end, tailMs);

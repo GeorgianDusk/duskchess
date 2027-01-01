@@ -21,6 +21,7 @@ import {
   loadMatch,
   markCreated,
   markFunded,
+  markSeenOnChain,
   promisedLux,
   Refused,
   setReady,
@@ -81,6 +82,7 @@ export class EscrowCoordinator {
   /** Two pre-flight checks at once could both see room for only one more pot. */
   readonly #preflight = new Mutex();
   readonly #polling = new Mutex();
+  #stopped = false;
 
   constructor(deps: CoordinatorDeps) {
     this.#deps = deps;
@@ -161,10 +163,10 @@ export class EscrowCoordinator {
   }
 
   /** Funding that was under way when the last process stopped. The chain knows what happened meanwhile. */
-  async resume(row: FullMatch): Promise<void> {
+  async resume(row: FullMatch, startup = false): Promise<void> {
     if (row.phase === "READY_CHECK") {
-      // Nothing was signed and it isn't anyone's fault, so the table opens again for whoever comes back.
-      await this.#abort(row, "REOPEN");
+      // Only startup grants a fresh reconnect window. At runtime the original grace still applies.
+      await this.#abort(row, startup || this.#deps.hub.isPresent(row.creator_session_id) ? "REOPEN" : "CLOSE");
       return;
     }
     const binding = await loadBinding(this.#deps.db, row.id);
@@ -193,6 +195,8 @@ export class EscrowCoordinator {
     try {
       const tip = await chain.tip();
       const match = await chain.match(binding.escrow_match_id.toString("hex"));
+      if (match) await markSeenOnChain(db, binding);
+      else if (binding.state === "FUNDED") return null;
       if (match?.state === "Funded" && tip.height + BigInt(outageMarginBlocks) < match.settlementDeadline) return true;
       log.warn({ matchId, state: match?.state, height: String(tip.height) }, "a live game can't be settled any more, so it ends before it began");
       return false;
@@ -239,6 +243,7 @@ export class EscrowCoordinator {
   }
 
   stop(): void {
+    this.#stopped = true;
     for (const { cancel } of this.#checks.values()) cancel();
     this.#checks.clear();
     this.#funding.clear();
@@ -347,6 +352,8 @@ export class EscrowCoordinator {
           return await refuse("BALANCE_LOW", [opponent], this.#deps.hub.isPresent(row.creator_session_id) ? "REOPEN" : "CLOSE");
         }
       } catch (error) {
+        // Shutdown aborts in-flight chain reads; leave the match in READY_CHECK for the next process to resume.
+        if (this.#stopped) throw error;
         // If the chain can't be read, nobody may be asked to pay into it.
         log.warn({ err: error, matchId: row.id }, "the pre-flight check couldn't read the chain");
         return refuse("ESCROW_PAUSED", [creator, opponent], "CLOSE");
@@ -384,6 +391,7 @@ export class EscrowCoordinator {
     const tip = await chain.tip();
     f.since.height ??= tip.height;
     const match = await chain.match(f.binding.escrow_match_id.toString("hex"));
+    if (match) await markSeenOnChain(this.#deps.db, f.binding);
 
     if (match && !this.#termsAgree(f, match)) {
       this.#deps.log.warn({ matchId: f.row.id }, "the match on chain has other terms");

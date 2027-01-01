@@ -38,6 +38,12 @@ export class SignerError extends Error {
 const timeoutSignal = (ms: number, signal?: AbortSignal): AbortSignal =>
   signal ? AbortSignal.any([AbortSignal.timeout(ms), signal]) : AbortSignal.timeout(ms);
 
+/** Both chain SDK clients use this transport. Preserve their own per-request cancellation as well. */
+export const chainFetch = (shutdown: AbortSignal): typeof fetch => (input, init) => {
+  const signal = init?.signal ?? (input instanceof Request ? input.signal : null);
+  return fetch(input, { ...init, signal: signal ? AbortSignal.any([signal, shutdown]) : shutdown });
+};
+
 export function signerClient(url: string, token: string, signal?: AbortSignal): Signer {
   const call = async (path: string, body?: object): Promise<unknown> => {
     const reply = await fetch(new URL(path, url), {
@@ -122,11 +128,11 @@ function runHelper(
 /** Each check is a process of its own, and logins come from strangers. */
 const MAX_VERIFICATIONS = 4;
 
-export const helperVerifier = (helper: HelperCommand): SignatureVerifier => {
+export const helperVerifier = (helper: HelperCommand, signal?: AbortSignal): SignatureVerifier => {
   const places = new Semaphore(MAX_VERIFICATIONS);
   return async ({ account, payloadHex, signatureHex }) => {
     const { code, stdout, stderr } = await places.run(() =>
-      runHelper(helper, ["verify-auth", "--account", account, "--message-hex", payloadHex, "--signature-hex", signatureHex])
+      runHelper(helper, ["verify-auth", "--account", account, "--message-hex", payloadHex, "--signature-hex", signatureHex], signal)
     );
     if (code === 0) return z.object({ ok: z.literal(true) }).safeParse(JSON.parse(stdout)).success;
     // Exit 1 with an answer is a refused signature. Anything else is a broken helper, and that isn't a verdict.
@@ -152,6 +158,7 @@ export function helperRelayer(helper: HelperCommand, nodeUrl: string, chain: Pic
         // one takes whatever the node says is next.
         const minNonce = lost ? 0n : nextMinNonce;
         const argsHex = await chain.encode(call);
+        if (signal?.aborted) throw new Error("relayer shutting down");
         // Once a transaction submission starts, let `chain-helper` finish (bounded by its 60 s timeout)
         // rather than killing it mid-broadcast and losing the tx hash and nonce.
         const { code, stdout, stderr } = await runHelper(helper, [

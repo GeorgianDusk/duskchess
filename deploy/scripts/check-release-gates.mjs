@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Local, read-only and dependency-free. Paths are relative to the script, not cwd.
+// Local and read-only. It imports nothing but Node, and inspects the installed node_modules, so run
+// `pnpm install --frozen-lockfile` first. Paths are relative to the script, not cwd.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
@@ -9,6 +10,9 @@ const path = (name) => resolve(root, name);
 const read = (name) => readFileSync(path(name), "utf8").replace(/^\uFEFF/, "");
 const json = (name) => JSON.parse(read(name));
 const artifacts = "contracts/chess-escrow/artifacts";
+// A test that imports the licence rules below runs no gates. Started as a script, it always runs them all.
+const isScript = Boolean(process.argv[1]) && existsSync(process.argv[1])
+  && realpathSync.native(process.argv[1]) === realpathSync.native(import.meta.filename);
 let total = 0;
 let failures = 0;
 
@@ -17,6 +21,7 @@ function requireGate(condition, message) {
 }
 
 function check(label, run) {
+  if (!isScript) return;
   total++;
   try {
     const detail = run();
@@ -234,92 +239,86 @@ check("Web and shared pnpm importers exclude banned chess packages", () => {
   for (const dir of webWorkspaces()) requireGate(seen.has(dir), `missing pnpm-lock.yaml importer ${dir}`);
 });
 
-const disallowedLicenceAtom = /\bA?GPL|\bGNU\s+(?:Affero\s+)?General\s+Public\s+Licen[cs]e\b/i;
-const opaqueLicence = /^(?:|NONE)$|\b(?:UNKNOWN|UNLICENSED|PROPRIETARY|SEE\s+LICEN[CS]E)\b/i;
+// Licences that web code may come under. A package under any other one stops the release until
+// someone has read that licence and added it here, so this list only names what it is sure of.
+const allowedLicences = new Set([
+  "0BSD", "Apache-2.0", "BlueOak-1.0.0", "BSD-2-Clause", "BSD-3-Clause", "CC-BY-4.0", "CC0-1.0", "ISC",
+  "MIT", "MPL-2.0", "OFL-1.1", "Unlicense", "WTFPL", "Zlib",
+]);
+// Known, so that "GPL-3.0-only OR MIT" can be read, and never enough on their own.
+const refusedLicences = new Set(
+  ["AGPL-1.0", "AGPL-3.0", "GPL-1.0", "GPL-2.0", "GPL-3.0", "LGPL-2.0", "LGPL-2.1", "LGPL-3.0"]
+    .flatMap((id) => [id, `${id}-only`, `${id}-or-later`]),
+);
+// Each one only adds permissions to the licence before it.
+const licenceExceptions = new Set([
+  "Autoconf-exception-3.0", "Bison-exception-2.2", "Classpath-exception-2.0", "Font-exception-2.0",
+  "GCC-exception-3.1", "LLVM-exception",
+]);
 
-function normalizeLicence(raw) {
-  if (typeof raw === "string") return raw.trim();
+/**
+ * What an SPDX expression comes down to: "allowed", "refused", or "unreadable" for anything that isn't
+ * one in full. OR needs one side that is allowed and AND needs both, but every name in it has to be a
+ * known one either way: "MIT OR garbage" is no expression. Operators are upper case, as SPDX writes them.
+ */
+function judgeExpression(text) {
+  const tokens = text.match(/[()]|[^\s()]+/g) ?? [];
+  let at = 0;
+  const unreadable = () => {
+    throw new SyntaxError("not an SPDX licence expression");
+  };
+  const any = () => {
+    let allowed = all();
+    while (tokens[at] === "OR") {
+      at++;
+      allowed = all() || allowed;
+    }
+    return allowed;
+  };
+  const all = () => {
+    let allowed = one();
+    while (tokens[at] === "AND") {
+      at++;
+      allowed = one() && allowed;
+    }
+    return allowed;
+  };
+  const one = () => {
+    const token = tokens[at++];
+    if (token === "(") {
+      const allowed = any();
+      return tokens[at++] === ")" ? allowed : unreadable();
+    }
+    // "GPL-2.0+" is the old way to write "or later". A name that already says which versions takes no plus.
+    const id = token?.replace(/(?<!-only|-or-later)\+$/, "");
+    if (!allowedLicences.has(id) && !refusedLicences.has(id)) unreadable();
+    if (tokens[at] === "WITH") {
+      at++;
+      if (!licenceExceptions.has(tokens[at++])) unreadable();
+    }
+    return allowedLicences.has(id);
+  };
+  try {
+    const allowed = any();
+    return at < tokens.length ? "unreadable" : allowed ? "allowed" : "refused";
+  } catch (error) {
+    if (error instanceof SyntaxError) return "unreadable";
+    throw error;
+  }
+}
+
+/** The same for whatever stands in a package.json. Old packages write `{ type }`, or a list to choose from. */
+export function judgeLicence(raw) {
+  if (typeof raw === "string") return judgeExpression(raw);
   if (Array.isArray(raw)) {
-    if (raw.length === 0) return "";
-    const parts = raw.map(normalizeLicence);
-    if (parts.some((p) => !p)) return "";
-    return parts.map((p) => `(${p})`).join(" OR ");
+    const each = raw.map(judgeLicence);
+    if (each.length === 0 || each.includes("unreadable")) return "unreadable";
+    return each.includes("allowed") ? "allowed" : "refused";
   }
-  if (typeof raw === "object" && raw !== null && typeof raw.type === "string") return raw.type.trim();
-  return "";
+  return typeof raw?.type === "string" ? judgeExpression(raw.type) : "unreadable";
 }
 
-// Recursive-descent SPDX evaluator: uppercase OR is satisfied if either branch is allowed;
-// uppercase AND requires both branches to be allowed. Parentheses and WITH clauses are respected,
-// and malformed syntax always fails closed.
-function isDisallowedLicense(raw, { allowMissing = false } = {}) {
-  const text = normalizeLicence(raw);
-  if (!text) return !allowMissing;
-  if (opaqueLicence.test(text)) return true;
-  const tokens = [];
-  let i = 0;
-  while (i < text.length) {
-    if (/\s/.test(text[i])) {
-      i++;
-    } else if (text[i] === "(" || text[i] === ")") {
-      tokens.push(text[i++]);
-    } else {
-      let end = i;
-      while (end < text.length && !/[\s()]/.test(text[end])) end++;
-      tokens.push(text.slice(i, end));
-      i = end;
-    }
-  }
-  let pos = 0;
-  let malformed = false;
-  const peek = () => tokens[pos];
-  const parseOr = () => {
-    let disallowed = parseAnd();
-    while (peek() === "OR") {
-      pos++;
-      const rhs = parseAnd();
-      disallowed = disallowed && rhs;
-    }
-    return disallowed;
-  };
-  const parseAnd = () => {
-    let disallowed = parseAtom();
-    while (peek() === "AND") {
-      pos++;
-      const rhs = parseAtom();
-      disallowed = disallowed || rhs;
-    }
-    return disallowed;
-  };
-  const parseAtom = () => {
-    if (peek() === "(") {
-      pos++;
-      const inner = parseOr();
-      if (peek() !== ")") {
-        malformed = true;
-        return true;
-      }
-      pos++;
-      return inner;
-    }
-    const words = [];
-    while (peek() && peek() !== "(" && peek() !== ")" && peek() !== "AND" && peek() !== "OR") {
-      words.push(tokens[pos++]);
-    }
-    if (words.length === 0) {
-      malformed = true;
-      return true;
-    }
-    const phrase = words.join(" ");
-    if (opaqueLicence.test(phrase)) return true;
-    return disallowedLicenceAtom.test(phrase);
-  };
-  const disallowed = parseOr();
-  if (malformed || pos !== tokens.length) return true;
-  return disallowed;
-}
-
-check("Resolved web runtime dependency tree excludes banned packages and GPL/AGPL licences", () => {
+check("Resolved web runtime dependency tree has no banned package and only allowed licences", () => {
   const rootReal = realpathSync(root);
   const withinRoot = (dir) => dir === rootReal || dir.startsWith(`${rootReal}${sep}`);
   const workspaces = webWorkspaces();
@@ -354,11 +353,12 @@ check("Resolved web runtime dependency tree excludes banned packages and GPL/AGP
     if (typeof pkg.name === "string") {
       requireGate(!banned.test(pkg.name), `banned transitive package ${pkg.name}`);
     }
-    const lic = pkg.license ?? pkg.licenses;
-    requireGate(
-      !isDisallowedLicense(lic, { allowMissing: isWorkspace }),
-      `disallowed or missing licence on ${name}: ${JSON.stringify(lic)}`
-    );
+    const licence = pkg.license ?? pkg.licenses;
+    // Our own packages are private and may leave it out.
+    if (!isWorkspace || licence !== undefined) {
+      const verdict = judgeLicence(licence);
+      requireGate(verdict === "allowed", `${verdict} licence on ${name}: ${JSON.stringify(licence)}`);
+    }
     const bundled = [
       ...(Array.isArray(pkg.bundledDependencies) ? pkg.bundledDependencies : []),
       ...(Array.isArray(pkg.bundleDependencies) ? pkg.bundleDependencies : []),
@@ -479,5 +479,7 @@ check("Phase 1 deployment requires an explicit address or DUSK_DEPLOY_ADDRESS", 
     && /^\s*--address\s+\$Address\s/im.test(script), "missing deployer input, guard or wallet argument");
 });
 
-console.log(`${total - failures}/${total} release gates passed, ${failures} failed.`);
-process.exitCode = failures ? 1 : 0;
+if (isScript) {
+  console.log(`${total - failures}/${total} release gates passed, ${failures} failed.`);
+  process.exitCode = failures ? 1 : 0;
+}

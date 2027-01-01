@@ -1,6 +1,8 @@
 /** The rules behind `guards.test.ts`. Each returns what is wrong, so a test can also show that it notices. */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+// @ts-expect-error A plain script without types. Importing it runs none of its gates.
+import { judgeLicence as judge } from "../../../deploy/scripts/check-release-gates.mjs";
 import type { Package } from "../scripts/dependencies";
 
 export const WEB = resolve(import.meta.dirname, "..");
@@ -77,15 +79,12 @@ export function lightProblems(name: string, source: string): string[] {
 
 export const BANNED = /^(?:chessground|chessops|stockfish|lila|cm-chessboard-gpl|@lichess-org\/|stockfish[.-])/i;
 
-/** True unless the licence offers a way that is neither GPL nor AGPL. An unknown licence isn't a way. */
-export function isCopyleft(licence: string): boolean {
-  const ways = licence.replace(/[()]/g, " ").split(/\s+OR\s+/i);
-  return ways.every((way) => way.trim() === "" || /^unknown$|^see licen[cs]e|^unlicen[cs]ed$/i.test(way.trim()) || /\bA?GPL/i.test(way));
-}
+/** What the release gate makes of a licence, so that these tests and the gate can't disagree. */
+export const judgeLicence: (licence: unknown) => "allowed" | "refused" | "unreadable" = judge;
 
-export const licenceProblems = (packages: readonly Pick<Package, "name" | "version" | "licence" | "workspace">[]): string[] =>
+export const licenceProblems = (packages: readonly Pick<Package, "name" | "version" | "licence" | "rawLicence" | "workspace">[]): string[] =>
   packages
-    .filter((p) => !p.workspace && (BANNED.test(p.name) || isCopyleft(p.licence)))
+    .filter((p) => !p.workspace && (BANNED.test(p.name) || judgeLicence("rawLicence" in p ? p.rawLicence : p.licence) !== "allowed"))
     .map((p) => `${p.name}@${p.version} is ${p.licence || "without a licence"}`);
 
 const withoutComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, "");

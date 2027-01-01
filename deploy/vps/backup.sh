@@ -53,6 +53,14 @@ try { url = new URL(raw); } catch { fail("invalid DATABASE_URL in " + process.ar
 if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") {
   fail("unsupported DATABASE_URL protocol: " + url.protocol);
 }
+// Reject extra path components before URL normalization can hide dot segments.
+if (!/^postgres(?:ql)?:\/\/[^/?#]*(?:\/[^/?#]*)?(?:\?[^#]*)?$/i.test(raw) || /[\r\n\t]/.test(raw)) {
+  fail("ambiguous path or fragment in DATABASE_URL");
+}
+for (const [option, value] of url.searchParams) {
+  if (option !== "host" && option !== "port") fail("unsupported query option in DATABASE_URL");
+  if (!value) fail("empty query option in DATABASE_URL");
+}
 const hosts = url.searchParams.getAll("host");
 const ports = url.searchParams.getAll("port");
 if (hosts.length > 1) fail("ambiguous duplicate host query parameter in DATABASE_URL");
@@ -66,7 +74,7 @@ const dbPort = urlPort !== "" ? urlPort : (env.PGPORT ?? "").trim();
 if (dbPort && (!/^[0-9]+$/.test(dbPort) || Number(dbPort) < 1 || Number(dbPort) > 65535)) {
   fail("invalid port in DATABASE_URL/PGPORT: " + dbPort);
 }
-const rawPath = url.pathname.replace(/^\/+/, "");
+const rawPath = url.pathname.replace(/^\//, "");
 if (rawPath.includes("/")) fail("invalid database path in DATABASE_URL");
 let dbname = "";
 if (rawPath) {
@@ -98,6 +106,11 @@ pg_socket=${parsed_fields[3]}
 pg_port_args=()
 if [[ -n $db_port ]]; then pg_port_args=(--port="$db_port"); fi
 
+db_ident=$(runuser -u postgres -- psql --host="$pg_socket" "${pg_port_args[@]}" -v ON_ERROR_STOP=1 -qXAt \
+    --dbname="$dbname" -c "SELECT current_database() || '@' || COALESCE(inet_server_port()::text, 'socket')") ||
+    fail "cannot verify local PostgreSQL database '$dbname'"
+[[ $db_ident == "$dbname@socket" ]] || fail 'unexpected PostgreSQL database or connection type'
+
 if (( check_only )); then
     exit 0
 fi
@@ -110,10 +123,6 @@ mountpoint -q "$state" || fail 'signer volume is not mounted'
 exec 9<"$journal.lock"
 flock -n 9 || fail 'journal is busy'
 require_stopped
-
-db_ident=$(runuser -u postgres -- psql --host="$pg_socket" "${pg_port_args[@]}" -v ON_ERROR_STOP=1 -qXAt \
-    --dbname="$dbname" -c "SELECT current_database() || '@' || COALESCE(inet_server_port()::text, 'socket')") ||
-    fail "cannot verify local PostgreSQL database '$dbname'"
 
 install -d -m 0700 -o root -g root "$out"
 stage=$(mktemp -d "$out/.partial-XXXXXXXX")

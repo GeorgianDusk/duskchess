@@ -142,14 +142,18 @@ impl ServeArgs {
         let pk = PublicKey::from(&*referee.key);
         Journal::summary(&self.journal, &pk)?;
         let node = Node::new(&self.node_url)?;
-        let status = node.status(self.contract_id)?;
+        let deadline = Instant::now() + crate::RPC_BUDGET;
+        let status = node.status(self.contract_id, deadline)?;
         ensure!(
             status.referee_pk == pk,
             "escrow referee_pk differs from own key"
         );
         if let Some(url) = &self.secondary_node_url {
             ensure!(
-                same_configuration(&status, &Node::new(url)?.status(self.contract_id)?),
+                same_configuration(
+                    &status,
+                    &Node::new(url)?.status(self.contract_id, deadline)?
+                ),
                 "nodes disagree on escrow status"
             );
         }
@@ -219,10 +223,12 @@ impl ServeArgs {
                 "outcome mismatch"
             );
         }
-        let mut snapshot = Snapshot::from_node(&self.node_url, self.contract_id, id)?;
+        let deadline = Instant::now() + crate::RPC_BUDGET;
+        let mut snapshot =
+            Snapshot::from_node_within(&self.node_url, self.contract_id, id, deadline)?;
         if let Some(url) = &self.secondary_node_url {
             // Each snapshot independently requires funding final before its contract read.
-            let other = Snapshot::from_node(url, self.contract_id, id)?;
+            let other = Snapshot::from_node_within(url, self.contract_id, id, deadline)?;
             ensure!(
                 same_configuration(&snapshot.status, &other.status)
                     && snapshot.record == other.record,

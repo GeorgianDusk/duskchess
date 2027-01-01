@@ -1,17 +1,18 @@
 /** Matches that nobody runs, a node that hangs, and a start without one. Casual games go on through all of it. */
 import { TERMINATION as T } from "@duskchess/game-record";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hashToken } from "../src/auth.ts";
 import { startServer, type GameServer } from "../src/server.ts";
 import { claimSeat, loadBinding, seekBy } from "../src/store.ts";
 import { DUSK } from "./fakes.ts";
 import { CASUAL, Client, fakeVerifier, loseNextCommit, MATE, play, seat, testConfig } from "./helpers.ts";
-import { awaitDeposit, balancesIn, createWorld, deposit, FAST, jobOf, restart, settleUntil, STAKED, view, wallet, wonBy, type World } from "./staked.ts";
+import { awaitDeposit, balancesIn, createWorld, deposit, FAST, fund, jobOf, restart, settleUntil, STAKED, view, wallet, wonBy, type World } from "./staked.ts";
 
 const phaseOf = async (world: World, matchId: string): Promise<string> =>
   ((await world.db.query("SELECT phase FROM matches WHERE id = $1", [matchId])).rows[0] as { phase: string }).phase;
 const busy = async (world: World, clients: Client[]): Promise<(string | null)[]> => {
-  const { rows } = await world.db.query<{ active_match_id: string | null }>("SELECT active_match_id FROM sessions WHERE handle = ANY($1)", [
-    clients.map((c) => c.session.handle),
+  const { rows } = await world.db.query<{ active_match_id: string | null }>("SELECT active_match_id FROM sessions WHERE token_hash = ANY($1::bytea[])", [
+    clients.map((c) => hashToken(c.cookie.split("=")[1]!)),
   ]);
   return rows.map((row) => row.active_match_id);
 };
@@ -78,6 +79,19 @@ describe("a match that nobody runs", () => {
     // Nobody missed anything, so nobody has a cooldown, and someone else can sit down.
     expect((await watcher.send("seek.join", { seekId })).matchId).toBeDefined();
     await opponent.send("seek.create", STAKED);
+  });
+
+  it("does not reopen an orphaned ready-check after the creator's disconnect grace", async () => {
+    const [creator, joiner] = await Promise.all([wallet(world), wallet(world)]);
+    const { seekId } = await creator.send("seek.create", STAKED);
+    const joinerId = (await world.db.query("SELECT id FROM sessions WHERE account = $1", [joiner.session.account])).rows[0].id;
+    const { matchId } = await claimSeat(world.db, { seekId: seekId!, joinerId, epoch: world.epoch, publicStakedEnabled: false, readyCheckMs: 60_000 });
+    await creator.leave();
+    await world.clock.advance(21_000);
+    await world.db.query("UPDATE matches SET ready_deadline = now() - interval '1 minute' WHERE id = $1", [matchId]);
+    await world.reconcile();
+    expect(await phaseOf(world, matchId)).toBe("ABORTED");
+    expect((await seekBy(world.db, { seekId: seekId! }))?.status).toBe("CANCELLED");
   });
 
   it.each(["PUBLIC", "PRIVATE"] as const)("leaves a slow %s pre-flight alone, even on reconnect", async (visibility) => {
@@ -234,8 +248,8 @@ describe("a match that nobody runs", () => {
     await world.reconcile();
     expect(watcher.log.slice(from).filter((m) => m.t === "lobby.seek.upsert")).toEqual([]);
     const { rows } = await world.db.query<{ status: string }>(
-      "SELECT status FROM lobby_seeks k JOIN sessions s ON s.id = k.creator_session_id WHERE s.handle = $1",
-      [owner.session.handle]
+      "SELECT status FROM lobby_seeks k JOIN sessions s ON s.id = k.creator_session_id WHERE s.token_hash = $1",
+      [hashToken(owner.cookie.split("=")[1]!)]
     );
     expect(rows).toEqual([{ status: "CANCELLED" }]);
   });
@@ -396,6 +410,42 @@ describe("a start without a node", () => {
       await next.reconcile();
       const row = (await next.db.query<{ phase: string; result: number; termination: number }>("SELECT phase, result, termination FROM matches WHERE id = $1", [matchId])).rows[0]!;
       expect(row).toEqual({ phase: "ENDED", result: 4, termination: 13 });
+    } finally {
+      await next.stop();
+      await world.end();
+    }
+  }, 30_000);
+
+  it.each([false, true])("retries a missing finalized escrow after restart and caps the wait (recovers=%s)", async (recovers) => {
+    const world = await createWorld();
+    const table = await awaitDeposit(world);
+    await fund(world, table);
+    await world.stop();
+    const read = world.chain.match;
+    world.chain.match = async () => null;
+    const next = await startAgain(world);
+    const resumed = { ...world, ...next };
+    try {
+      await next.app.listen({ host: "127.0.0.1", port: 0 });
+      await world.clock.advance(30_000);
+      await next.reconcile();
+      expect(await phaseOf(resumed, table.matchId)).toBe("LIVE");
+      expect(await busy(resumed, [table.creator, table.opponent])).toEqual([table.matchId, table.matchId]);
+      if (recovers) {
+        world.chain.match = read;
+        const [white, black] = [table.creator, table.opponent].map((c) => Object.assign(new Client(next.app.listeningOrigin, c.ip), { cookie: c.cookie }));
+        await Promise.all([white!.connect(), black!.connect()]);
+        await next.reconcile();
+        await white!.on("match.state", (s) => !s.pausedByServer);
+        await white!.move(table.matchId, 1, "e2e4");
+      } else {
+        await world.clock.advance(95_000);
+        await next.reconcile();
+        await expect.poll(() => busy(resumed, [table.creator, table.opponent])).toEqual([null, null]);
+        const { rows } = await next.db.query("SELECT result, termination FROM matches WHERE id = $1", [table.matchId]);
+        expect(rows).toEqual([{ result: 4, termination: T.SERVER_ABORT }]);
+        expect(await jobOf(resumed, table.matchId)).toBeDefined();
+      }
     } finally {
       await next.stop();
       await world.end();
