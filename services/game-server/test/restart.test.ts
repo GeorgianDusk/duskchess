@@ -110,6 +110,7 @@ describe("after a restart", () => {
     await first.stop();
     const second = await start();
     const back = await reconnect(white, second.url);
+    await back.on("match.state", (d) => d.pausedByServer);
     await second.clock.advance(60_200);
     const resumed = await back.on("match.state", (d) => !d.pausedByServer);
     expect(resumed.d).toMatchObject({ ply: 1, opponentOnline: false, clocks: { running: null } });
