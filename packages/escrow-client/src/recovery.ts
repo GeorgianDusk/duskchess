@@ -188,16 +188,11 @@ export type RecoverableMatches = Readonly<{
   nextCursor: string | null;
 }>;
 
-/** Every match holding this account's money, or those behind `after`. One unreadable match doesn't hide the others. */
-export async function loadRecoverable(
-  escrow: {
-    matchesWithFunds(account: string, after?: string): Promise<FundsList>;
-    readMatch(matchId: string): Promise<MatchRecord | null>;
-  },
-  account: string,
-  after?: string
-): Promise<RecoverableMatches> {
-  const { ids, truncated, nextCursor } = await escrow.matchesWithFunds(account, after);
+/** Reads each match ID in bounded parallel batches. One unreadable match doesn't hide the others. */
+export async function readRecoverableMatches(
+  escrow: { readMatch(matchId: string): Promise<MatchRecord | null> },
+  ids: readonly string[]
+): Promise<RecoverableMatch[]> {
   const found: RecoverableMatch[] = [];
   const BATCH = 6;
   for (let i = 0; i < ids.length; i += BATCH) {
@@ -213,5 +208,19 @@ export async function loadRecoverable(
       ))
     );
   }
-  return { matches: found, truncated, nextCursor };
+  return found;
+}
+
+/** Every match holding this account's money, or those behind `after`. One unreadable match doesn't hide the others. */
+export async function loadRecoverable(
+  escrow: {
+    matchesWithFunds(account: string, after?: string): Promise<FundsList>;
+    readMatch(matchId: string): Promise<MatchRecord | null>;
+  },
+  account: string,
+  after?: string
+): Promise<RecoverableMatches> {
+  const { ids, truncated, nextCursor } = await escrow.matchesWithFunds(account, after);
+  const matches = await readRecoverableMatches(escrow, ids);
+  return { matches, truncated, nextCursor };
 }
