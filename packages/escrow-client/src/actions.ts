@@ -4,11 +4,7 @@
  * A failed call burns its whole gas limit, so `evaluateAction` runs before every signature and
  * decides which buttons exist. It never replaces the contract's own checks.
  */
-import {
-  DEADLINE_SAFETY_BUFFER_BLOCKS,
-  DEFAULT_GAS_LIMIT,
-  DEFAULT_GAS_PRICE,
-} from "#deployments";
+import { validatePolicyOverrides, type ValidatedPolicy } from "#config";
 import {
   creatorOf,
   expiryHeight,
@@ -103,6 +99,15 @@ export type ActionContext = Readonly<{
   account: string;
   /** Left out when it couldn't be read. The wallet checks it again. */
   balanceLux?: bigint | undefined;
+  /**
+   * The limits of the client that will send this. Pass `client.config`, so that this answer and `submit` agree. Without
+   * it the package defaults apply.
+   */
+  config?: ValidatedPolicy | undefined;
+  /** Single fee/deadline overrides. Each one wins over `config`. */
+  gasLimit?: bigint | undefined;
+  gasPrice?: bigint | undefined;
+  deadlineSafetyBufferBlocks?: bigint | undefined;
 }>;
 
 export type Verdict = Readonly<{ ok: true }> | Readonly<{ ok: false; reason: string }>;
@@ -115,10 +120,11 @@ export const blocksLeft = (deadline: bigint, height: bigint): bigint => (deadlin
 const plural = (n: bigint): string => `${n} block${n === 1n ? "" : "s"}`;
 
 /** Null while there is time. Otherwise why the door is shut, or too close to shutting. */
-function tooLate(deadline: bigint, height: bigint, what: string): string | null {
+function tooLate(deadline: bigint, height: bigint, what: string, safetyBuffer: bigint): string | null {
+  const effectiveBuffer = safetyBuffer < 1n ? 1n : safetyBuffer;
   const left = blocksLeft(deadline, height);
   if (left === 0n) return `${what} closed at block ${deadline}.`;
-  if (left <= DEADLINE_SAFETY_BUFFER_BLOCKS) {
+  if (left <= effectiveBuffer) {
     return `${what} closes in ${plural(left)}. If you send now, you could miss the deadline and still pay the network fee.`;
   }
   return null;
@@ -140,7 +146,12 @@ function fundingRoom(action: Extract<EscrowAction, { stakeLux: bigint }>, status
   return projected > U64_MAX ? no("The contract cannot hold this much DUSK.") : OK;
 }
 
-function rules(action: EscrowAction, { match, status, height, account }: ActionContext): Verdict {
+function rules(
+  action: EscrowAction,
+  { match, status, height, account }: ActionContext,
+  policy: ValidatedPolicy
+): Verdict {
+  const safetyBuffer = policy.deadlineSafetyBufferBlocks;
   if (action.fn === "set_paused") {
     return status.paused === action.paused ? no(`New funding is already ${action.paused ? "paused" : "open"}.`) : OK;
   }
@@ -160,7 +171,7 @@ function rules(action: EscrowAction, { match, status, height, account }: ActionC
       if (account !== opponentOf(match)) return no("Only the opponent named in this match can join it.");
       if (status.paused) return no("New funding is paused.");
       if (match.stakeLux !== action.stakeLux) return no("The entry on chain differs from the one you were shown.");
-      const late = tooLate(match.joinDeadline, height, "Joining");
+      const late = tooLate(match.joinDeadline, height, "Joining", safetyBuffer);
       if (late) return no(late);
       return fundingRoom(action, status);
     }
@@ -169,7 +180,7 @@ function rules(action: EscrowAction, { match, status, height, account }: ActionC
       return account === creatorOf(match) ? OK : no("Only the player who created this match can cancel it.");
     case "begin_verification": {
       if (match.state !== "Funded") return no("Verification can only start from a funded match.");
-      const late = tooLate(match.settlementDeadline, height, "Settlement");
+      const late = tooLate(match.settlementDeadline, height, "Settlement", safetyBuffer);
       return late ? no(late) : OK;
     }
     case "settle": {
@@ -177,7 +188,7 @@ function rules(action: EscrowAction, { match, status, height, account }: ActionC
       if (match.state === "Verification" && match.gameHash !== action.gameHash) {
         return no("The game hash differs from the one committed on chain.");
       }
-      const late = tooLate(match.settlementDeadline, height, "Settlement");
+      const late = tooLate(match.settlementDeadline, height, "Settlement", safetyBuffer);
       return late ? no(late) : OK;
     }
     case "expire": {
@@ -199,14 +210,21 @@ function rules(action: EscrowAction, { match, status, height, account }: ActionC
 /** Would this call succeed if it were sent now? */
 export function evaluateAction(given: EscrowAction, context: ActionContext): Verdict {
   let action: EscrowAction;
+  let policy: ValidatedPolicy;
   try {
     action = canonicalAction(given);
+    const { config } = context;
+    policy = validatePolicyOverrides({
+      gasLimit: context.gasLimit ?? config?.gasLimit,
+      gasPrice: context.gasPrice ?? config?.gasPrice,
+      deadlineSafetyBufferBlocks: context.deadlineSafetyBufferBlocks ?? config?.deadlineSafetyBufferBlocks,
+    });
   } catch (error) {
     return no(error instanceof Error ? error.message : "This action can't be read.");
   }
-  const verdict = rules(action, context);
+  const verdict = rules(action, context, policy);
   if (!verdict.ok || context.balanceLux === undefined) return verdict;
-  const needed = (depositOf(action) ?? 0n) + DEFAULT_GAS_LIMIT * DEFAULT_GAS_PRICE;
+  const needed = (depositOf(action) ?? 0n) + policy.gasLimit * policy.gasPrice;
   return context.balanceLux >= needed
     ? OK
     : no(`This needs up to ${formatDusk(needed)}, including the network fee. Your public balance is ${formatDusk(context.balanceLux)}.`);

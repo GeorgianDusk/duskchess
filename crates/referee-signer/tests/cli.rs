@@ -482,6 +482,93 @@ fn keygen_does_not_clobber_an_existing_journal_when_key_is_absent() {
     assert_eq!(fs::read(journal).unwrap(), b"preserve");
 }
 
+#[test]
+fn recover_subcommand_commits_valid_pending_offline_and_is_idempotent() {
+    let dir = tempdir().unwrap();
+    let dir = dir.path();
+    let s = snapshot(dir);
+    let journal = dir.join("journal.json");
+    let pending = dir.join("journal.json.pending.json");
+    // --init-journal without an existing journal and without a pending reservation fails instead of printing clean.
+    failure(
+        cli(dir).args(["recover", "--journal", "journal.json", "--init-journal"]),
+        "no pending reservation to recover",
+    );
+    fs::write(
+        &journal,
+        serde_json::json!({"version": 2, "referee_pk": s.status.referee_pk, "entries": []})
+            .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        success(cli(dir).args(["recover", "--journal", "journal.json"])),
+        "clean"
+    );
+
+    let msg = escrow_types::AttestationFields {
+        chain_id: s.status.chain_id,
+        contract_id: &s.status.contract_id,
+        match_id: &s.match_id,
+        white: &s.record.white,
+        black: &s.record.black,
+        stake_per_player: s.record.stake_lux,
+        game_hash: &[0x22; 32],
+    }
+    .verification_message();
+    let mut key_bytes = [0u8; 32];
+    key_bytes[0] = 5;
+    let valid_pending = authenticated_pending_json(
+        key_bytes,
+        s.status.referee_pk,
+        1,
+        s.status.contract_id,
+        s.match_id,
+        "DUSKCHESS_VERIFY_V1",
+        None,
+        [0x22u8; 32],
+        &msg,
+    );
+
+    // Forged MAC is refused before signing.
+    let mut forged = valid_pending.clone();
+    forged["mac"] = serde_json::json!("00".repeat(32));
+    fs::write(&pending, serde_json::to_vec(&forged).unwrap()).unwrap();
+    failure(
+        cli(dir).args(["recover", "--journal", "journal.json"]),
+        "mac mismatch",
+    );
+
+    // Valid authenticated pending reservation rejects a mismatched --contract-id, then commits with the matching one.
+    fs::write(&pending, serde_json::to_vec(&valid_pending).unwrap()).unwrap();
+    failure(
+        cli(dir).args([
+            "recover",
+            "--journal",
+            "journal.json",
+            "--contract-id",
+            &"aa".repeat(32),
+        ]),
+        "contract_id",
+    );
+    assert_eq!(
+        success(cli(dir).args([
+            "recover",
+            "--journal",
+            "journal.json",
+            "--contract-id",
+            &hex::encode(s.status.contract_id.as_bytes()),
+        ])),
+        "recovered"
+    );
+    assert!(!pending.exists());
+    assert_eq!(
+        success(cli(dir).args(["recover", "--journal", "journal.json"])),
+        "clean"
+    );
+    #[cfg(any(debug_assertions, feature = "offline-fixture"))]
+    assert_eq!(success(&mut fixture(dir, &s, None, 0x22)), VERIFY);
+}
+
 #[cfg(not(any(debug_assertions, feature = "offline-fixture")))]
 #[test]
 fn default_release_rejects_offline_fixture() {

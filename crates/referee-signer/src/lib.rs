@@ -1,4 +1,4 @@
-//! Testnet referee. Only the two escrow attestations can be signed.
+//! Escrow referee signer. Only the two escrow attestations can be signed.
 mod daemon;
 pub use daemon::ServeArgs;
 mod journal;
@@ -28,6 +28,57 @@ const MIN_BLOCKS: u64 = 6;
 const RPC_BUDGET: Duration = Duration::from_secs(25);
 /// Freshness checks also have a smaller budget while holding the journal lock.
 const FRESHNESS_BUDGET: Duration = Duration::from_secs(8);
+
+/// Context passed to a [`RecordValidator`] when validating a raw game record before signing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordContext {
+    pub chain_id: u8,
+    pub contract_id: [u8; 32],
+    pub match_id: [u8; 32],
+    /// `None` for verification requests (`/v1/verify`); `Some(outcome)` for settlement (`/v1/settle`).
+    pub outcome: Option<Outcome>,
+}
+
+/// Game-specific record verification plugged into the generic referee signing daemon.
+///
+/// Note: this crate currently operates against the V1 escrow wire ABI (`escrow-types`,
+/// chain ID 2, `DUSKCHESS_*_V1` attestations). V2 neutral escrow ABI (`escrow-1v1`)
+/// integration will layer an explicit ABI adapter alongside this validator boundary.
+pub trait RecordValidator: Send + Sync + 'static {
+    /// Validate canonical record bytes against `ctx` and return the 32-byte transcript/game hash
+    /// committed on chain.
+    fn validate(&self, record_bytes: &[u8], ctx: &RecordContext) -> Result<[u8; 32]>;
+}
+
+/// Default DuskChess record validator backed by `game-record`.
+#[cfg(feature = "chess")]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ChessRecordValidator;
+
+#[cfg(feature = "chess")]
+impl RecordValidator for ChessRecordValidator {
+    fn validate(&self, record_bytes: &[u8], ctx: &RecordContext) -> Result<[u8; 32]> {
+        let game = game_record::decode_record(record_bytes)?;
+        ensure!(
+            game_record::encode_record(&game)? == record_bytes,
+            "noncanonical record"
+        );
+        ensure!(
+            game.chain_id == ctx.chain_id
+                && game.contract_id == ctx.contract_id
+                && game.match_id == ctx.match_id,
+            "record binding mismatch"
+        );
+        // decode_record has already checked the complete termination/result table.
+        if let Some(outcome) = ctx.outcome {
+            ensure!(
+                outcome == Outcome::Void || outcome as u8 == game.result,
+                "outcome mismatch"
+            );
+        }
+        Ok(game_record::game_hash(record_bytes))
+    }
+}
 
 pub fn parse_hex32(input: &str) -> Result<[u8; 32], &'static str> {
     let mut bytes = [0; 32];
@@ -82,13 +133,15 @@ impl Referee {
         let encoded = Zeroizing::new(hex::encode(bytes.as_slice()));
         let pk = PublicKey::from(&*key);
         let journal_path = journal::default_path(path);
+        let pending_path = journal::pending_path(&journal_path);
         let _lock = journal::lock(&journal_path)?;
+        let pending_exists = journal::check_regular_exists(&pending_path, "pending reservation")?;
         ensure!(
-            force || !journal_path.try_exists()?,
+            force || (!journal_path.try_exists()? && !pending_exists),
             "journal already exists (use --force to replace both key and journal)"
         );
         ensure!(
-            !journal_path.is_dir(),
+            !journal_path.is_dir() && !pending_path.is_dir(),
             "cannot replace a directory with a journal"
         );
         atomic_write(path, encoded.as_bytes(), force)
@@ -96,6 +149,9 @@ impl Referee {
         journal::Journal::empty(pk)
             .save(&journal_path, force)
             .context("key saved but journal creation failed")?;
+        if force {
+            journal::remove_if_exists(&pending_path)?;
+        }
         Ok(bs58::encode(pk.to_bytes()).into_string())
     }
 
@@ -121,6 +177,25 @@ impl Referee {
 
     pub fn public_key(&self) -> String {
         bs58::encode(PublicKey::from(&*self.key).to_bytes()).into_string()
+    }
+
+    /// Completes (rolls forward) any validated pending signing reservation left behind by
+    /// a crash between durable reservation and journal commit, or cleans up a post-commit
+    /// stale reservation. Works offline, including after a match's on-chain deadline has passed.
+    pub fn recover_pending(
+        &self,
+        journal: Option<&Path>,
+        init_journal: bool,
+        expected_contract: Option<[u8; 32]>,
+    ) -> Result<bool> {
+        let pk = PublicKey::from(&*self.key);
+        journal::recover(
+            journal.unwrap_or(&self.default_journal),
+            init_journal,
+            &self.key,
+            &pk,
+            expected_contract.map(dusk_core::abi::ContractId::from),
+        )
     }
 
     /// None selects verification. A settlement always has an explicit outcome.

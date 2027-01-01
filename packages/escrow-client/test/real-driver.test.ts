@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { argsOf, evaluateAction, type EscrowAction } from "#actions";
 import { PHASE0_CONTRACT_ID, PHASE0_DRIVER_SHA256, PHASE1_DRIVER_SHA256 } from "#deployments";
-import { openEscrow } from "#escrow";
+import { openEscrow } from "#index";
 import { decodeStatus } from "#records";
 import { ARTIFACTS, chainFetch, DRIVERS, pageBytes, realDriver, sha256Hex, statusBytes, type DriverName, type FakeChain } from "./chain.ts";
 import {

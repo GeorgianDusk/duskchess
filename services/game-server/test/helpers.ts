@@ -54,7 +54,7 @@ export class TestClock implements Clock {
         next.run();
       }
       jump(until);
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, process.env.CI ? 25 : 10));
     }
     for (const entry of this.#due) this.#arm(entry);
   }

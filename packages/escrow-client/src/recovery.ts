@@ -4,10 +4,10 @@
  * No server, account system or referee is involved. A test in `apps/web` fails if this package or the
  * recovery page ever imports server code or names another host.
  */
-import { BLOCK_SECONDS, DEFAULT_GAS_LIMIT } from "#deployments";
+import { BLOCK_SECONDS, DEFAULT_GAS_LIMIT, DUSK_TESTNET_CHAIN, type ResolvedEscrowClientConfig } from "#config";
 import type { FundsList } from "#pages";
 import { creatorOf, expiryHeight, heldFor, isPayable, type MatchRecord } from "#records";
-import { formatDusk, parseAccount, parseBytes32Hex, ValueError } from "#values";
+import { formatDusk, parseAccount, parseBytes32Hex, toU64, ValueError } from "#values";
 
 export type RecoveryStep = "cancel" | "expire" | "claim" | "claim_for" | "wait" | "done" | "unknown_match";
 
@@ -143,9 +143,28 @@ export function recoveryCommand(input: {
   address: string | null;
   /** Hex from `encodeHex`. Required for `claim_for` and ignored otherwise. */
   encodedArgs?: string | null;
+  /**
+   * The client this command stands in for. Pass `client.config`, so that the command uses the same network and gas limit
+   * as the wallet button. Without it the command is for Dusk Testnet with the default gas limit.
+   */
+  config?: Pick<ResolvedEscrowClientConfig, "chain" | "gasLimit">;
+  /**
+   * CLI `--network` profile for `rusk-wallet`, which wins over `config.chain.walletNetwork`. `null` is stock
+   * `rusk-wallet`'s unnamed mainnet default (omits `--network`).
+   */
+  network?: string | null;
+  /** CLI `--gas-limit`, which wins over `config.gasLimit`. */
+  gasLimit?: bigint;
 }): string {
   const contractId = parseBytes32Hex(input.contractId, "The contract ID");
   const address = input.address === null ? ADDRESS_PLACEHOLDER : parseAccount(input.address);
+  // Null is an answer here (mainnet), so only a missing value falls through.
+  const network = input.network === undefined ? (input.config?.chain ?? DUSK_TESTNET_CHAIN).walletNetwork : input.network;
+  if (network !== null && !/^[a-z0-9-]+$/.test(network)) {
+    throw new ValueError("The network name is not valid.");
+  }
+  const gasLimit = toU64(input.gasLimit ?? input.config?.gasLimit ?? DEFAULT_GAS_LIMIT, "The gas limit");
+  if (gasLimit === 0n) throw new ValueError("The gas limit must be more than zero.");
   let fnArgs = parseBytes32Hex(input.matchId, "The match ID");
   if (input.fnName === "claim_for") {
     const { encodedArgs } = input;
@@ -155,9 +174,10 @@ export function recoveryCommand(input: {
     }
     fnArgs = encodedArgs;
   }
+  const networkFlag = network === null ? "" : ` --network ${network}`;
   return (
-    `rusk-wallet --network testnet contract-call --address ${address} --contract-id ${contractId}` +
-    ` --fn-name ${input.fnName} --fn-args ${fnArgs} --gas-limit ${DEFAULT_GAS_LIMIT}`
+    `rusk-wallet${networkFlag} contract-call --address ${address} --contract-id ${contractId}` +
+    ` --fn-name ${input.fnName} --fn-args ${fnArgs} --gas-limit ${gasLimit}`
   );
 }
 

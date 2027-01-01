@@ -226,7 +226,11 @@ Restrict the daemon to the private network. The optional status token authorizes
 
 `journalHead` is the SHA-256 of the journal file's exact bytes, as 64 hex characters. It changes with every new decision, so it also tells apart two journals with the same `journalEntries`. It is exposed for monitoring and for checking a backup or a restored volume against the running signer. Nothing signs or settles by it. `role` is the kind of token that asked, `signer` or `status`.
 
-**Start-up refuses to serve if** the journal is missing, belongs to another key, or can't be parsed, if the contract's `referee_pk` isn't this key, or if the node isn't on chain 2.
+**Each new decision is reserved before it is signed.** The signer first writes the exact message to `<journal>.pending.json`, next to the journal, with its sequence number and an HMAC made from the referee key, and syncs it to disk. Only then does it sign, replace the journal and remove the file. After a crash the reservation still says what may have been signed, so no conflicting decision can take its place. `journalHead` covers the journal only, not a pending reservation.
+
+**The signer reconciles a pending reservation by itself.** At start-up it validates the file, waits for the node to confirm that the contract uses its key, then signs and records the reserved decision. If the decision is already in the journal, it only removes the file. While running it does the same before each signing request and whenever a signing token reads `GET /v1/status`. A status token never changes anything, so its request fails while a reservation is unresolved. To reconcile offline, for example before a backup or a move to another host, stop the signer and run `duskchess-referee-signer recover --journal <path> --contract-id <64-hex>` with `DUSKCHESS_REFEREE_KEY_FILE` set. It prints `recovered`, or `clean` if there was nothing to do.
+
+**Start-up refuses to serve if** the journal is missing, belongs to another key, or can't be parsed, if a pending reservation fails its checks, if the contract's `referee_pk` isn't this key, or if the node isn't on chain 2.
 
 **Traps in moving from a laptop to Fly.io:**
 

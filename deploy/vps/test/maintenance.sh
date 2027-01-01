@@ -19,6 +19,7 @@ command -v node >/dev/null
 for script in backup.sh nightly-backup.sh refresh-cloudflare-ips.sh; do
     bash -n "$here/$script"
     sed -e 's/(( EUID == 0 ))/true/g' -e "s|/etc/duskchess|$work|g" \
+        -e "s|/var/lib/duskchess-signer|$work/signer|g" \
         -e 's|^node_bin=/usr/bin/node$|node_bin=$(command -v node)|' \
         "$here/$script" > "$work/$script"
 done
@@ -39,6 +40,10 @@ systemctl() {
     echo "$*" >> "$work/systemctl"
     case "$1" in
         show)
+            if [[ ${stopped_mode:-0} == 1 ]]; then
+                if [[ $* == *LoadState* ]]; then echo loaded; else echo inactive; fi
+                return 0
+            fi
             echo active
             [[ $2 != "$fail_unit" ]]
             ;;
@@ -47,6 +52,7 @@ systemctl() {
         *) return 1 ;;
     esac
 }
+mountpoint() { return 0; }
 curl() {
     case "$*" in
         *ips-v4) printf '192.0.2.%d/32\n' 1 2 3 4 5 ;;
@@ -58,7 +64,7 @@ mv() {
     if [[ $* == *".caddy.env.prev."* && $restore == fail ]]; then return 1; fi
     command mv "$@"
 }
-export -f runuser systemctl curl mv
+export -f runuser systemctl curl mv mountpoint
 refused() {
     local reason=$1
     shift
@@ -100,4 +106,11 @@ refused 'could not restore' "$work/refresh-cloudflare-ips.sh" chess.example.org
 backup=("$work"/.caddy.env.prev.*)
 [[ ${#backup[@]} == 1 && $(cat "${backup[0]}") == original ]]
 grep -Fq -- "${backup[0]}" "$work/out"
-echo '9 maintenance checks passed'
+
+mkdir -p "$work/signer"
+echo '{}' > "$work/signer/referee.journal.json"
+: > "$work/signer/referee.journal.json.lock"
+echo '{}' > "$work/signer/referee.journal.json.pending.json"
+export stopped_mode=1
+refused 'duskchess-referee-signer recover --journal' "$work/backup.sh"
+echo '10 maintenance checks passed'

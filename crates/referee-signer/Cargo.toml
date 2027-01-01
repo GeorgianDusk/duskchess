@@ -4,13 +4,32 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
+default = ["chess"]
+chess = ["dep:game-record"]
 # Allow --unsafe-offline-fixture in release builds (always available in debug/test builds).
 offline-fixture = []
+
+[[bin]]
+name = "duskchess-referee-signer"
+path = "src/main.rs"
+required-features = ["chess"]
+
+[[test]]
+name = "cli"
+required-features = ["chess"]
+
+[[test]]
+name = "node"
+required-features = ["chess"]
+
+[[test]]
+name = "serve"
+required-features = ["chess"]
 
 [dependencies]
 anyhow = "1"
 base64 = "0.22"
-game-record = { path = "../game-record" }
+game-record = { path = "../game-record", optional = true }
 sha2 = "0.10"
 subtle = "2"
 tiny_http = "0.12"

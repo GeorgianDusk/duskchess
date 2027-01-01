@@ -35,6 +35,18 @@ enum Command {
         #[arg(long, value_parser = parse_outcome, value_name = "WhiteWin|BlackWin|Draw|Void")]
         outcome: Outcome,
     },
+    /// Roll forward or clean up a validated pending signing reservation after a crash.
+    Recover {
+        /// Override the default <DUSKCHESS_REFEREE_KEY_FILE>.journal.json.
+        #[arg(long)]
+        journal: Option<PathBuf>,
+        /// Allow creating a missing journal if a crash occurred on the very first --init-journal sign.
+        #[arg(long)]
+        init_journal: bool,
+        /// Optional 64-hex contract ID that the pending reservation must match.
+        #[arg(long, value_parser = parse_hex32, value_name = "64-hex")]
+        contract_id: Option<[u8; 32]>,
+    },
 }
 
 fn parse_outcome(name: &str) -> Result<Outcome, &'static str> {
@@ -110,6 +122,22 @@ fn main() -> Result<()> {
         Command::Pubkey => Referee::from_env()?.public_key(),
         Command::SignVerify(args) => args.sign(None)?,
         Command::SignSettle { args, outcome } => args.sign(Some(outcome))?,
+        Command::Recover {
+            journal,
+            init_journal,
+            contract_id,
+        } => {
+            let recovered = Referee::from_env()?.recover_pending(
+                journal.as_deref(),
+                init_journal,
+                contract_id,
+            )?;
+            if recovered {
+                "recovered".to_owned()
+            } else {
+                "clean".to_owned()
+            }
+        }
     };
     println!("{output}");
     Ok(())

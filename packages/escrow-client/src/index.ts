@@ -1,26 +1,7 @@
+export * from "#core";
 export {
-  argsOf,
-  blocksLeft,
-  canonicalAction,
-  depositOf,
-  effectVisible,
-  evaluateAction,
-  matchIdOf,
-  mayBeLostRace,
-  panicCode,
-  type ActionContext,
-  type EscrowAction,
-  type EscrowFn,
-  type Verdict,
-} from "#actions";
-export {
-  BLOCK_SECONDS,
   buildRegistry,
-  DEADLINE_SAFETY_BUFFER_BLOCKS,
-  DEFAULT_GAS_LIMIT,
-  DEFAULT_GAS_PRICE,
   DEFAULT_NODE_URL,
-  parseHex64,
   PHASE0_CONTRACT_ID,
   PHASE0_DRIVER_FILE,
   PHASE0_DRIVER_SHA256,
@@ -28,82 +9,6 @@ export {
   PHASE1_DRIVER_SHA256,
   TESTNET_CHAIN_ID,
   TESTNET_CHAIN_NUMBER,
-  type ContractEntry,
-  type ContractRegistry,
 } from "#deployments";
-export {
-  ContractReadError,
-  createEscrowClient,
-  DeploymentError,
-  deriveMatchId,
-  openEscrow,
-  randomSalt,
-  type EscrowClient,
-  type NodeFacts,
-  type SubmitResult,
-} from "#escrow";
-export {
-  callMismatch,
-  checkFunding,
-  findJoinTx,
-  pollFinality,
-  type ExpectedCall,
-  type ExpectedFunding,
-  type FinalityResult,
-  type FundingVerdict,
-  type TxProgress,
-} from "#funding";
-export {
-  decodeFundsPage,
-  FIRST_CURSOR,
-  MAX_FUNDS_PAGES,
-  readAllPages,
-  RECORDS_PER_PAGE,
-  type FundsList,
-  type FundsPage,
-} from "#pages";
-export {
-  creatorOf,
-  decodeMatch,
-  decodeStatus,
-  expiryHeight,
-  heldFor,
-  isPayable,
-  MATCH_STATES,
-  opponentOf,
-  OUTCOMES,
-  RESOLUTIONS,
-  SIDES,
-  type EscrowStatus,
-  type MatchRecord,
-  type MatchState,
-  type Outcome,
-  type Resolution,
-  type Side,
-} from "#records";
-export {
-  aboutDuration,
-  ADDRESS_PLACEHOLDER,
-  loadRecoverable,
-  MAX_RECORD_AGE_BLOCKS,
-  planRecovery,
-  readRecoverableMatches,
-  recoveryCommand,
-  staleRecords,
-  type RecoverableMatch,
-  type RecoverableMatches,
-  type RecoveryPlan,
-  type RecoveryStep,
-} from "#recovery";
-export { isLocked, lookForEffect, recheckAction, runAction, type TxState } from "#runner";
-export {
-  bytes32,
-  formatDusk,
-  hexOfBytes32,
-  parseAccount,
-  parseBytes32Hex,
-  parseSignature,
-  toU64,
-  validateStakeLux,
-  ValueError,
-} from "#values";
+// Named exports win over `export *`, so the root keeps the Dusk.Chess versions of these two.
+export { createEscrowClient, DUSKCHESS_CLIENT_CONFIG, openEscrow } from "#preset";

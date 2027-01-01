@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
-    net::{Shutdown, TcpListener, TcpStream},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -207,18 +207,19 @@ pub(super) fn handle(
 
 pub(super) fn serve(
     bind: &str,
-    on_listening: impl FnOnce(),
+    on_listening: impl FnOnce(SocketAddr),
     handler: impl Fn(&mut Request<'_>) -> Result<(u16, Value)> + Send + Sync + 'static,
 ) -> Result<()> {
     let listener = TcpListener::bind(bind).context("cannot bind")?;
+    let local_addr = listener.local_addr()?;
     let handler = Arc::new(handler);
     let mut workers = Vec::<thread::JoinHandle<()>>::new();
     // A close with unread input can reset the connection on Windows before
     // the peer sees the 503. Keep the last half-closed socket until the next
     // accept, without blocking the listener or accumulating rejected sockets.
     let mut closing = None;
-    let _ = writeln!(io::stderr(), "listening on {}", listener.local_addr()?);
-    on_listening();
+    let _ = writeln!(io::stderr(), "listening on {local_addr}");
+    on_listening(local_addr);
     for socket in listener.incoming() {
         let socket = match socket {
             Ok(socket) => socket,

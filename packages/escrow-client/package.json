@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "description": "Browser client for every DuskChess escrow on dusk:2: pinned drivers, exact values, funding evidence and recovery. Needs a Dusk node and nothing else.",
-  "exports": { ".": "./src/index.ts" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./core": "./src/core.ts"
+  },
   "imports": { "#*": "./src/*.ts" },
   "sideEffects": false,
   "scripts": {

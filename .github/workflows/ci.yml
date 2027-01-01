@@ -63,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [escrow-types, game-record, referee-signer, chain-helper]
+        crate: [escrow-types, game-record, referee-signer, chain-helper, escrow-1v1]
     defaults:
       run:
         working-directory: crates/${{ matrix.crate }}
@@ -77,3 +77,47 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - name: Verify referee-signer builds and passes without chess feature
+        if: matrix.crate == 'referee-signer'
+        run: |
+          cargo clippy --locked --no-default-features --all-targets -- -D warnings
+          cargo test --locked --no-default-features
+      # A release build must refuse --unsafe-offline-fixture. Debug builds always accept it, so only this run can tell.
+      - name: Verify referee-signer release builds keep offline fixtures gated
+        if: matrix.crate == 'referee-signer'
+        run: cargo test --locked --release
+
+  escrow-1v1-contract:
+    runs-on: ubuntu-24.04
+    # An uncached WASM and dusk-vm build can take more than 20 minutes.
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: crates/escrow-1v1/contract
+    env:
+      RUSTUP_TOOLCHAIN: 1.94.0
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Cache Cargo downloads and builds
+        uses: actions/cache@v4
+        with:
+          # The VM tests build the contract into a target folder of their own, below contract/.
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            crates/escrow-1v1/target
+            crates/escrow-1v1/contract/target
+          key: escrow-1v1-contract-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('crates/escrow-1v1/Cargo.lock') }}
+      - name: Install wasm-opt (binaryen)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binaryen
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --release --features contract --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy --locked --release --features data-driver-js --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy --locked --tests -- -D warnings
+      - run: cargo test --locked --release

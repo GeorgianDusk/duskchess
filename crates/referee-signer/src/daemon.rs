@@ -1,16 +1,21 @@
-use crate::{Referee, Snapshot, journal::Journal, node::Node, parse_hex32};
+use crate::{
+    RecordContext, RecordValidator, Referee, Snapshot,
+    journal::{self, Journal},
+    node::Node,
+    parse_hex32,
+};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use clap::Args;
-use dusk_core::signatures::bls::PublicKey;
+use dusk_core::{abi::ContractId, signatures::bls::PublicKey};
 use escrow_types::{EscrowStatus, Outcome, REQUIRED_CHAIN_ID};
-use game_record::{decode_record, encode_record, game_hash};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     env,
     io::{self, Write},
+    net::SocketAddr,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -25,15 +30,15 @@ const STATUS_TIP_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Args)]
 pub struct ServeArgs {
     #[arg(long)]
-    bind: String,
+    pub bind: String,
     #[arg(long, value_parser = parse_hex32, value_name="64-hex")]
-    contract_id: [u8; 32],
+    pub contract_id: [u8; 32],
     #[arg(long)]
-    node_url: String,
+    pub node_url: String,
     #[arg(long)]
-    secondary_node_url: Option<String>,
+    pub secondary_node_url: Option<String>,
     #[arg(long)]
-    journal: PathBuf,
+    pub journal: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -124,7 +129,20 @@ fn same_configuration(a: &EscrowStatus, b: &EscrowStatus) -> bool {
 }
 
 impl ServeArgs {
-    pub fn run(mut self) -> Result<()> {
+    #[cfg(feature = "chess")]
+    pub fn run(self) -> Result<()> {
+        self.run_with_validator(crate::ChessRecordValidator)
+    }
+
+    pub fn run_with_validator<V: RecordValidator>(self, validator: V) -> Result<()> {
+        self.run_with_validator_on_ready(validator, |_| {})
+    }
+
+    pub fn run_with_validator_on_ready<V: RecordValidator>(
+        mut self,
+        validator: V,
+        on_ready: impl FnOnce(SocketAddr),
+    ) -> Result<()> {
         if self.secondary_node_url.is_none() {
             self.secondary_node_url = match env::var("SECONDARY_NODE_URL") {
                 Ok(url) => {
@@ -140,7 +158,10 @@ impl ServeArgs {
         let tokens = Tokens::from_env()?;
         let referee = Referee::from_env()?;
         let pk = PublicKey::from(&*referee.key);
-        Journal::summary(&self.journal, &pk)?;
+        let expected_contract = Some(ContractId::from(self.contract_id));
+        // Validate the committed journal and any pending reservation (MAC, contract ID,
+        // sequence) before touching any remote node, so tampered files fail closed immediately.
+        journal::preflight_pending(&self.journal, &referee.key, &pk, expected_contract)?;
         let node = Node::new(&self.node_url)?;
         let deadline = Instant::now() + crate::RPC_BUDGET;
         let status = node.status(self.contract_id, deadline)?;
@@ -157,17 +178,22 @@ impl ServeArgs {
                 "nodes disagree on escrow status"
             );
         }
+        // Only roll forward (sign & commit) a validated pending reservation AFTER the node
+        // has confirmed our key matches the configured contract.
+        journal::recover(&self.journal, false, &referee.key, &pk, expected_contract)?;
+        Journal::summary(&self.journal, &pk)?;
         let bind = self.bind.clone();
         let single_node = self.secondary_node_url.is_none();
         http::serve(
             &bind,
-            move || {
+            move |addr| {
                 if single_node {
                     let _ = writeln!(
                         io::stderr(),
                         "warning: running with a single Dusk node; configure SECONDARY_NODE_URL or --secondary-node-url for cross-node verification"
                     );
                 }
+                on_ready(addr);
             },
             move |req| {
                 let route = (req.method.as_str(), req.path.as_str());
@@ -180,7 +206,7 @@ impl ServeArgs {
                         let Some(body) = req.read_body()? else {
                             return Ok((413, json!({"error":"body too large"})));
                         };
-                        self.sign(&referee, &body, req.path == "/v1/settle")?
+                        self.sign(&referee, &validator, &body, req.path == "/v1/settle")?
                     }
                     _ => return Ok((404, json!({"error":"not found"}))),
                 };
@@ -189,8 +215,31 @@ impl ServeArgs {
         )
     }
 
+    fn reconcile_pending_if_present(&self, referee: &Referee, pk: &PublicKey) -> Result<()> {
+        if journal::check_regular_exists(
+            &journal::pending_path(&self.journal),
+            "pending reservation",
+        )? {
+            journal::recover(
+                &self.journal,
+                false,
+                &referee.key,
+                pk,
+                Some(ContractId::from(self.contract_id)),
+            )?;
+        }
+        Ok(())
+    }
+
     fn status(&self, referee: &Referee, node: &Node, role: &str) -> Result<Value> {
-        let (count, head) = Journal::summary(&self.journal, &PublicKey::from(&*referee.key))?;
+        let pk = PublicKey::from(&*referee.key);
+        // Reconcile any authenticated pending reservation when polled by a signing caller
+        // (such as game-server's pre-sign status check) so transient disk errors recover
+        // automatically without restarting the daemon, while keeping status-only tokens read-only.
+        if role == "signer" {
+            self.reconcile_pending_if_present(referee, &pk)?;
+        }
+        let (count, head) = Journal::summary(&self.journal, &pk)?;
         let tip = node.fetch_tip_height_within(Instant::now() + STATUS_TIP_TIMEOUT)?;
         Ok(
             json!({"refereePk":referee.public_key(),"contractId":hex::encode(self.contract_id),
@@ -198,7 +247,13 @@ impl ServeArgs {
         )
     }
 
-    fn sign(&self, referee: &Referee, body: &[u8], settle: bool) -> Result<Value> {
+    fn sign<V: RecordValidator>(
+        &self,
+        referee: &Referee,
+        validator: &V,
+        body: &[u8],
+        settle: bool,
+    ) -> Result<Value> {
         let (id, encoded, outcome) = if settle {
             let s: Settle = serde_json::from_slice(body)?;
             (s.match_id, s.record, Some(s.outcome))
@@ -207,22 +262,16 @@ impl ServeArgs {
             (v.match_id, v.record, None)
         };
         let bytes = STANDARD.decode(encoded)?;
-        let game = decode_record(&bytes)?;
-        ensure!(encode_record(&game)? == bytes, "noncanonical record");
         let id = parse_hex32(&id).ok().context("invalid match ID")?;
-        ensure!(
-            game.chain_id == REQUIRED_CHAIN_ID
-                && game.contract_id == self.contract_id
-                && game.match_id == id,
-            "record binding mismatch"
-        );
-        // decode_record has already checked the complete termination/result table.
-        if let Some(o) = outcome {
-            ensure!(
-                o == Outcome::Void || o as u8 == game.result,
-                "outcome mismatch"
-            );
-        }
+        let ctx = RecordContext {
+            chain_id: REQUIRED_CHAIN_ID,
+            contract_id: self.contract_id,
+            match_id: id,
+            outcome,
+        };
+        let hash = validator.validate(&bytes, &ctx)?;
+        let pk = PublicKey::from(&*referee.key);
+        self.reconcile_pending_if_present(referee, &pk)?;
         let deadline = Instant::now() + crate::RPC_BUDGET;
         let mut snapshot =
             Snapshot::from_node_within(&self.node_url, self.contract_id, id, deadline)?;
@@ -237,7 +286,6 @@ impl ServeArgs {
             snapshot.current_height = snapshot.current_height.max(other.current_height);
             snapshot.nodes.extend(other.nodes);
         }
-        let hash = game_hash(&bytes);
         let signature = referee.sign(&snapshot, id, hash, outcome, Some(&self.journal), false)?;
         Ok(json!({"gameHash":hex::encode(hash),"signature":signature}))
     }

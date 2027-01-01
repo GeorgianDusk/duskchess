@@ -123,6 +123,10 @@ mountpoint -q "$state" || fail 'signer volume is not mounted'
 exec 9<"$journal.lock"
 flock -n 9 || fail 'journal is busy'
 require_stopped
+pending=$journal.pending.json
+if [[ -e $pending || -L $pending ]]; then
+    fail "unresolved signer pending reservation at $pending; run 'sudo -u duskchess-signer DUSKCHESS_REFEREE_KEY_FILE=/var/lib/duskchess-signer/referee.key /usr/local/bin/duskchess-referee-signer recover --journal $journal' before backing up"
+fi
 
 install -d -m 0700 -o root -g root "$out"
 stage=$(mktemp -d "$out/.partial-XXXXXXXX")
