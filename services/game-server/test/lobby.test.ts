@@ -436,7 +436,7 @@ describe("a socket", () => {
       const from = client.mark;
       await client.send(t, d, id).catch(() => {});
       const reply = client.log.slice(from).find((m) => m.t === "error" && m.id === id);
-      return reply?.d.code === "RATE_LIMITED" ? reply.d.retryAfterMs! : 0;
+      return reply?.t === "error" && reply.d.code === "RATE_LIMITED" ? reply.d.retryAfterMs! : 0;
     };
     const chatty = await server.client();
     for (let i = 0; i < 30; i++) expect(await retry(chatty, "match.state", { matchId: randomUUID() })).toBe(0);
