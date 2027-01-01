@@ -21,6 +21,7 @@ import {
   WHITE,
 } from "../../../packages/escrow-client/test/fixtures.ts";
 import { navigate } from "../src/lib/route";
+import { checkRecord } from "../src/staked/record";
 import { selfService } from "../src/staked/StakedPanel";
 import { agreedFor, agreeTo } from "../src/staked/terms";
 import { FakeServer, finished, invite, MATCH, matchView, CODE, uuid } from "./fake-server";
@@ -381,13 +382,35 @@ describe("after a staked game", () => {
     expect(text(document.querySelector(".staked"))).toContain("Checking game (~1 min)");
   });
 
-  it("warns when the chain holds another hash, and waits when it holds none", async () => {
+  it("warns when the chain holds another hash, and marks local-only checks until a hash is on chain", async () => {
     await show(ended({ settlement: settlement() }), { state: "Verification", verification_at: 1_010, game_hash: bytes(GAME_HASH) });
     await until(() => text().includes("Record differs from the hash on chain"));
+    expect(document.querySelector("details.verified")?.className).toBe("verified danger");
+    expect(text(document.querySelector("details.verified summary"))).toBe("Not verified");
     await cleanUp();
     await show(ended({ settlement: settlement() }), {});
     await until(() => text().includes("Its hash isn’t on chain yet"));
+    expect(document.querySelector("details.verified")?.className).toBe("verified neutral");
+    expect(document.querySelector(".verified-body .badge")?.className).toBe("badge neutral");
+    expect(text(document.querySelector("details.verified summary"))).toBe("Checked locally");
     expect(text()).not.toContain("Record matches");
+    await cleanUp();
+    await open(ended({ settlement: settlement() }), {
+      chain: onChain({}, { contractDown: true }),
+      server: Object.assign(new FakeServer(), { records: { [MATCH]: game.reply } }),
+    });
+    await until(() => text().includes("The chain can’t be read right now"));
+    expect(document.querySelector("details.verified")?.className).toBe("verified warning");
+    expect(document.querySelector(".verified-body .badge")?.className).toBe("badge warning");
+    expect(text(document.querySelector("details.verified summary"))).toBe("Checked locally");
+  });
+
+  it("refuses a record whose time control disagrees with the game view", () => {
+    expect(checkRecord(game.reply, ended({ settlement: settlement() }))).toMatchObject({ ok: true });
+    expect(checkRecord(game.reply, { ...ended({ settlement: settlement() }), time: "5+0" })).toMatchObject({
+      ok: false,
+      why: "The record has another time control than the game you played.",
+    });
   });
 
   it("lets a player submit the signed result without the server", async () => {

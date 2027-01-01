@@ -330,7 +330,7 @@ describe("the page for someone who only wants their money back", () => {
     expect([advanced.open, text(advanced.querySelector("summary"))]).toEqual([false, "Advanced"]);
     expect([...advanced.querySelectorAll("h2")].map(text)).toEqual(["Can't find your match?", "Connection", "Contracts"]);
     expect(text(advanced)).toContain("This page works even when Dusk.Chess is offline.");
-    expect(text(advanced)).toContain("Copy the match ID from Match details or Verified on the game page.");
+    expect(text(advanced)).toContain("Copy the match ID from Match details, Checked locally or Verified on the game page.");
     expect(text(advanced)).toMatch(/Connected · version \S+/);
     // It comes last, after every list.
     expect(advanced.nextElementSibling).toBeNull();
@@ -436,6 +436,37 @@ it("acts on no record from a later block than the chain's, and turns itself back
   release();
   await until(() => !button("Claim", phase0).disabled);
   expect(text(phase0)).not.toContain("Updating…");
+});
+
+it("stays fresh when the chain advances more than six blocks during a slow page scan", async () => {
+  let releaseFirst = (): void => {};
+  const firstGate = new Promise<void>((resolve) => (releaseFirst = resolve));
+  let releaseSecond = (): void => {};
+  const secondGate = new Promise<void>((resolve) => (releaseSecond = resolve));
+  let pageCalls = 0;
+  const { chain } = await open(world(), {
+    registry: { ...REGISTRY, contracts: REGISTRY.contracts.slice(0, 1) },
+    hold: (url) => {
+      if (url.pathname !== `/on/contracts:${CONTRACT}/matches_with_funds_page`) return undefined;
+      pageCalls++;
+      // Default world() has 9 matches with pageSize=2, so scan 1 takes 5 page calls and scan 2 starts on call 6.
+      if (pageCalls === 1) return firstGate;
+      if (pageCalls === 6) return secondGate;
+      return undefined;
+    },
+  });
+  await until(() => pageCalls >= 1 && text().includes("block 1060"));
+  // More than MAX_RECORD_AGE_BLOCKS (6) blocks pass before the page scan finishes.
+  chain.height = 1_070;
+  await pollNow();
+  await until(() => text().includes("block 1070"));
+  releaseFirst();
+  await until(() => cards(CURRENT).length === 3);
+  const phase1 = section(CURRENT);
+  expect(text(phase1)).not.toContain("out of date");
+  expect(text(phase1)).not.toContain("Updating…");
+  expect(cards(CURRENT).map((card) => button("Claim", card).disabled)).toEqual([false, false, false]);
+  releaseSecond();
 });
 
 it("sends nothing else after a timeout until the transaction was checked again or dismissed", async () => {

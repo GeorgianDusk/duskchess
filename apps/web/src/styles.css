@@ -2748,6 +2748,9 @@ tbody th {
 .verified.success summary {
   color: var(--success);
 }
+.verified.neutral summary {
+  color: var(--muted);
+}
 .verified.warning summary {
   color: var(--warning);
 }

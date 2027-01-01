@@ -1,6 +1,6 @@
 /** The finished game, checked in this browser: every move, every clock, the ending and the hash (§4.2). */
 import { recordToPgn, verifyRecordReplay, ZERO_32, type GameRecord } from "@duskchess/game-record";
-import type { MatchRecordResponse, MatchView } from "@duskchess/protocol";
+import { TIME_CONTROLS, type MatchRecordResponse, type MatchView } from "@duskchess/protocol";
 
 export type RecordCheck = Readonly<{ ok: true; record: GameRecord; bytes: Uint8Array<ArrayBuffer>; gameHash: string }> | Readonly<{ ok: false; why: string }>;
 
@@ -16,6 +16,10 @@ export function checkRecord(reply: MatchRecordResponse, view: MatchView): Record
   if (record.serverMatchId !== view.matchId) return no("The record belongs to another game.");
   if (record.matchId !== (view.escrow?.escrowMatchId ?? ZERO_32) || record.contractId !== (view.escrow?.contractId ?? ZERO_32)) {
     return no("The record belongs to another $DUSK match.");
+  }
+  const control = TIME_CONTROLS[view.time];
+  if (record.baseMs !== control.baseMs || record.incrementMs !== control.incrementMs) {
+    return no("The record has another time control than the game you played.");
   }
   if (record.result !== view.end.result || record.termination !== view.end.termination) return no("The record shows another result.");
   const same =

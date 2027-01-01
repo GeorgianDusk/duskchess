@@ -6,6 +6,7 @@ import {
   loadRecoverable,
   parseAccount,
   planRecovery,
+  readRecoverableMatches,
   recoveryCommand,
   staleRecords,
   type ContractEntry,
@@ -179,10 +180,13 @@ function useHeld({ entry, viewer, lookups }: HeldProps, after?: string): Loaded<
   const client = clientFor(entry);
   return useLive(
     async () => {
-      // The height comes first, so each record is at least as new as `readAt`.
+      // Discover matching IDs first so a multi-page contract scan cannot age `readAt` past the staleness limit
+      // before the discovered match records themselves are read.
+      const { ids, truncated, nextCursor } = await client.matchesWithFunds(viewer, after);
+      // The height comes right before the status and match reads, so each record is at least as new as `readAt`.
       const readAt = await client.readHeight();
-      const [status, held] = await Promise.all([client.readStatus(), loadRecoverable(client, viewer, after)]);
-      return { readAt, status, ...held };
+      const [status, matches] = await Promise.all([client.readStatus(), readRecoverableMatches(client, ids)]);
+      return { readAt, status, matches, truncated, nextCursor };
     },
     `${entry.id}:${viewer}:${nodeUrl}`,
     // A new match can move the place where the search before this one stops. This list stays up while it is read again.
@@ -475,7 +479,7 @@ function Advanced({ viewer, lookups, retry }: { viewer: string | null; lookups: 
         <section>
           <h2>Can't find your match?</h2>
           <form onSubmit={lookUp} className="stack">
-            <Field label="Match ID" error={error} hint="Copy the match ID from Match details or Verified on the game page.">
+            <Field label="Match ID" error={error} hint="Copy the match ID from Match details, Checked locally or Verified on the game page.">
               {(ids) => <input {...ids} className="mono" value={text} spellCheck={false} autoComplete="off" onChange={(e) => setText(e.target.value)} />}
             </Field>
             <button type="submit">Look up</button>
