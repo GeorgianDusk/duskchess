@@ -27,6 +27,10 @@ mountpoint -q "$state" || fail 'signer volume is not mounted'
 exec 9<"$journal.lock"
 flock -n 9 || fail 'journal is busy'
 require_stopped
+pending=$journal.pending.json
+if [[ -e $pending || -L $pending ]]; then
+    fail "unresolved signer pending reservation at $pending; recover the signer journal before backing up"
+fi
 
 install -d -m 0700 -o root -g root "$out"
 stage=$(mktemp -d "$out/.partial-XXXXXXXX")
