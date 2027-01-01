@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Local, read-only and dependency-free. Paths are relative to the script, not cwd.
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 
 const root = resolve(import.meta.dirname, "../..");
 const path = (name) => resolve(root, name);
@@ -232,6 +232,158 @@ check("Web and shared pnpm importers exclude banned chess packages", () => {
     }
   }
   for (const dir of webWorkspaces()) requireGate(seen.has(dir), `missing pnpm-lock.yaml importer ${dir}`);
+});
+
+const disallowedLicenceAtom = /\bA?GPL|\bGNU\s+(?:Affero\s+)?General\s+Public\s+Licen[cs]e\b/i;
+const opaqueLicence = /^(?:|NONE)$|\b(?:UNKNOWN|UNLICENSED|PROPRIETARY|SEE\s+LICEN[CS]E)\b/i;
+
+function normalizeLicence(raw) {
+  if (typeof raw === "string") return raw.trim();
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) return "";
+    const parts = raw.map(normalizeLicence);
+    if (parts.some((p) => !p)) return "";
+    return parts.map((p) => `(${p})`).join(" OR ");
+  }
+  if (typeof raw === "object" && raw !== null && typeof raw.type === "string") return raw.type.trim();
+  return "";
+}
+
+// Recursive-descent SPDX evaluator: uppercase OR is satisfied if either branch is allowed;
+// uppercase AND requires both branches to be allowed. Parentheses and WITH clauses are respected,
+// and malformed syntax always fails closed.
+function isDisallowedLicense(raw, { allowMissing = false } = {}) {
+  const text = normalizeLicence(raw);
+  if (!text) return !allowMissing;
+  if (opaqueLicence.test(text)) return true;
+  const tokens = [];
+  let i = 0;
+  while (i < text.length) {
+    if (/\s/.test(text[i])) {
+      i++;
+    } else if (text[i] === "(" || text[i] === ")") {
+      tokens.push(text[i++]);
+    } else {
+      let end = i;
+      while (end < text.length && !/[\s()]/.test(text[end])) end++;
+      tokens.push(text.slice(i, end));
+      i = end;
+    }
+  }
+  let pos = 0;
+  let malformed = false;
+  const peek = () => tokens[pos];
+  const parseOr = () => {
+    let disallowed = parseAnd();
+    while (peek() === "OR") {
+      pos++;
+      const rhs = parseAnd();
+      disallowed = disallowed && rhs;
+    }
+    return disallowed;
+  };
+  const parseAnd = () => {
+    let disallowed = parseAtom();
+    while (peek() === "AND") {
+      pos++;
+      const rhs = parseAtom();
+      disallowed = disallowed || rhs;
+    }
+    return disallowed;
+  };
+  const parseAtom = () => {
+    if (peek() === "(") {
+      pos++;
+      const inner = parseOr();
+      if (peek() !== ")") {
+        malformed = true;
+        return true;
+      }
+      pos++;
+      return inner;
+    }
+    const words = [];
+    while (peek() && peek() !== "(" && peek() !== ")" && peek() !== "AND" && peek() !== "OR") {
+      words.push(tokens[pos++]);
+    }
+    if (words.length === 0) {
+      malformed = true;
+      return true;
+    }
+    const phrase = words.join(" ");
+    if (opaqueLicence.test(phrase)) return true;
+    return disallowedLicenceAtom.test(phrase);
+  };
+  const disallowed = parseOr();
+  if (malformed || pos !== tokens.length) return true;
+  return disallowed;
+}
+
+check("Resolved web runtime dependency tree excludes banned packages and GPL/AGPL licences", () => {
+  const rootReal = realpathSync(root);
+  const withinRoot = (dir) => dir === rootReal || dir.startsWith(`${rootReal}${sep}`);
+  const workspaces = webWorkspaces();
+  const workspaceDirs = new Set(workspaces.map((dir) => realpathSync(path(dir))));
+  const seen = new Set();
+  const findPkg = (dep, from) => {
+    let cur = from;
+    while (withinRoot(cur)) {
+      const cand = join(cur, "node_modules", dep);
+      if (existsSync(join(cand, "package.json"))) {
+        const target = realpathSync(cand);
+        requireGate(withinRoot(target), `dependency ${dep} escapes repository root: ${target}`);
+        return target;
+      }
+      if (cur === rootReal) break;
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+    return null;
+  };
+  const walk = (pkgDir) => {
+    const real = realpathSync(pkgDir);
+    requireGate(withinRoot(real), `package escapes repository root: ${real}`);
+    if (seen.has(real)) return;
+    seen.add(real);
+    const pkgPath = join(real, "package.json");
+    requireGate(existsSync(pkgPath), `missing package.json at ${real}`);
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    const name = typeof pkg.name === "string" ? pkg.name : real;
+    const isWorkspace = workspaceDirs.has(real);
+    if (typeof pkg.name === "string") {
+      requireGate(!banned.test(pkg.name), `banned transitive package ${pkg.name}`);
+    }
+    const lic = pkg.license ?? pkg.licenses;
+    requireGate(
+      !isDisallowedLicense(lic, { allowMissing: isWorkspace }),
+      `disallowed or missing licence on ${name}: ${JSON.stringify(lic)}`
+    );
+    const bundled = [
+      ...(Array.isArray(pkg.bundledDependencies) ? pkg.bundledDependencies : []),
+      ...(Array.isArray(pkg.bundleDependencies) ? pkg.bundleDependencies : []),
+    ];
+    const required = new Set([
+      ...Object.keys(pkg.dependencies ?? {}),
+      ...bundled,
+      ...Object.keys(pkg.peerDependencies ?? {}).filter((dep) => !pkg.peerDependenciesMeta?.[dep]?.optional),
+    ]);
+    const optional = new Set([
+      ...Object.keys(pkg.optionalDependencies ?? {}),
+      ...Object.keys(pkg.peerDependencies ?? {}).filter((dep) => Boolean(pkg.peerDependenciesMeta?.[dep]?.optional)),
+    ]);
+    for (const dep of new Set([...required, ...optional])) {
+      const found = findPkg(dep, real);
+      if (found) walk(found);
+      else requireGate(!required.has(dep), `unresolved required runtime dependency ${dep} of ${name}`);
+    }
+  };
+  for (const dir of workspaces) {
+    const nm = path(`${dir}/node_modules`);
+    requireGate(existsSync(nm), `missing ${dir}/node_modules — run pnpm install first`);
+    walk(path(dir));
+  }
+  return `${seen.size} packages`;
 });
 
 check("Escrow client PHASE1_DRIVER_SHA256 matches the current manifest", () => {
