@@ -32,10 +32,10 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: 24.18.0
-      - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
       - name: Install Stockfish for the UCI tests
         run: |
