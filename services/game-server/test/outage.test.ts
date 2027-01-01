@@ -110,7 +110,9 @@ describe("an outage of up to 120 s", () => {
     await server.clock.advance(1_500);
     expect(await state(white, matchId)).toMatchObject(PAUSED);
     back();
+    const from = white.mark;
     await server.clock.advance(BEAT);
+    await white.on("match.state", (d) => !d.pausedByServer, from);
     expect(await state(white, matchId)).toMatchObject({ phase: "LIVE", end: null, pausedByServer: false });
     await black.connect();
     await play(white, black, matchId, "g1f3 b8c6", 3);
