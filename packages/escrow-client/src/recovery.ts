@@ -4,10 +4,10 @@
  * No server, account system or referee is involved. A test in `apps/web` fails if this package or the
  * recovery page ever imports server code or names another host.
  */
-import { BLOCK_SECONDS, DEFAULT_GAS_LIMIT } from "#deployments";
+import { BLOCK_SECONDS, DEFAULT_GAS_LIMIT } from "#config";
 import type { FundsList } from "#pages";
 import { creatorOf, expiryHeight, heldFor, isPayable, type MatchRecord } from "#records";
-import { formatDusk, parseAccount, parseBytes32Hex, ValueError } from "#values";
+import { formatDusk, parseAccount, parseBytes32Hex, toU64, ValueError } from "#values";
 
 export type RecoveryStep = "cancel" | "expire" | "claim" | "claim_for" | "wait" | "done" | "unknown_match";
 
@@ -143,9 +143,22 @@ export function recoveryCommand(input: {
   address: string | null;
   /** Hex from `encodeHex`. Required for `claim_for` and ignored otherwise. */
   encodedArgs?: string | null;
+  /**
+   * CLI `--network` profile for `rusk-wallet`. Omit for `"testnet"`; pass `null` for
+   * stock `rusk-wallet`'s unnamed mainnet default (omits `--network`).
+   */
+  network?: string | null;
+  /** CLI `--gas-limit` override (default `DEFAULT_GAS_LIMIT`). */
+  gasLimit?: bigint;
 }): string {
   const contractId = parseBytes32Hex(input.contractId, "The contract ID");
   const address = input.address === null ? ADDRESS_PLACEHOLDER : parseAccount(input.address);
+  const network = input.network === undefined ? "testnet" : input.network;
+  if (network !== null && !/^[a-z0-9-]+$/.test(network)) {
+    throw new ValueError("The network name is not valid.");
+  }
+  const gasLimit = toU64(input.gasLimit ?? DEFAULT_GAS_LIMIT, "The gas limit");
+  if (gasLimit === 0n) throw new ValueError("The gas limit must be more than zero.");
   let fnArgs = parseBytes32Hex(input.matchId, "The match ID");
   if (input.fnName === "claim_for") {
     const { encodedArgs } = input;
@@ -155,9 +168,10 @@ export function recoveryCommand(input: {
     }
     fnArgs = encodedArgs;
   }
+  const networkFlag = network === null ? "" : ` --network ${network}`;
   return (
-    `rusk-wallet --network testnet contract-call --address ${address} --contract-id ${contractId}` +
-    ` --fn-name ${input.fnName} --fn-args ${fnArgs} --gas-limit ${DEFAULT_GAS_LIMIT}`
+    `rusk-wallet${networkFlag} contract-call --address ${address} --contract-id ${contractId}` +
+    ` --fn-name ${input.fnName} --fn-args ${fnArgs} --gas-limit ${gasLimit}`
   );
 }
 

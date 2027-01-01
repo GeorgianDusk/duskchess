@@ -15,15 +15,14 @@ import {
   type DuskWallet,
 } from "@dusk-network/connect";
 import { createDuskNode, type DuskNode } from "@dusk-network/dusk-node";
-import {
-  DEFAULT_GAS_LIMIT,
-  DEFAULT_GAS_PRICE,
-  TESTNET_CHAIN_ID,
-  TESTNET_CHAIN_NUMBER,
-  parseHex64,
-  type ContractEntry,
-} from "#deployments";
 import { argsOf, canonicalAction, depositOf, evaluateAction, matchIdOf, type EscrowAction } from "#actions";
+import {
+  parseHex64,
+  resolveClientConfig,
+  type ContractEntry,
+  type EscrowClientConfig,
+  type ResolvedEscrowClientConfig,
+} from "#config";
 import { checkFunding, type ExpectedFunding, type FundingVerdict } from "#funding";
 import { decodeFundsPage, readAllPages, type FundsList } from "#pages";
 import { decodeMatch, decodeStatus, type EscrowStatus, type MatchRecord } from "#records";
@@ -69,10 +68,20 @@ export type EscrowClient = Readonly<{
   submit(action: EscrowAction, account: string): Promise<SubmitResult>;
 }>;
 
-/** `SHA-256("DUSKCHESS_MATCH_V1" ‖ contract_id ‖ creator[96] ‖ salt)`, as the contract derives it. */
-export async function deriveMatchId(contractId: string, creator: string, salt: string): Promise<string> {
+/**
+ * V1 match ID derivation: `SHA-256(domain ‖ contract_id ‖ creator[96] ‖ salt)`.
+ *
+ * Targets V1-ABI escrow contracts (`contracts/chess-escrow`). V2 neutral contracts
+ * (`crates/escrow-1v1`) additionally bind `chain_id` and `app_id`.
+ */
+export async function deriveMatchId(
+  contractId: string,
+  creator: string,
+  salt: string,
+  domain = "DUSKCHESS_MATCH_V1"
+): Promise<string> {
   const preimage = Uint8Array.from([
-    ...new TextEncoder().encode("DUSKCHESS_MATCH_V1"),
+    ...new TextEncoder().encode(domain),
     ...hexToBytes(parseBytes32Hex(contractId, "The contract ID")),
     ...hexToBytes(accountToHex(parseAccount(creator, "The creator"))),
     ...hexToBytes(parseBytes32Hex(salt, "The salt")),
@@ -88,20 +97,8 @@ const txHashOf = (value: unknown): string | null =>
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-const TITLES: Readonly<Record<EscrowAction["fn"], string>> = {
-  create_match: "Deposit your Dusk.Chess entry",
-  join_match: "Deposit your Dusk.Chess entry",
-  cancel_match: "Cancel Dusk.Chess match",
-  begin_verification: "Submit Dusk.Chess game",
-  settle: "Submit Dusk.Chess result",
-  expire: "Close Dusk.Chess match",
-  claim: "Claim your $DUSK from Dusk.Chess",
-  claim_for: "Send Dusk.Chess payout to its owner",
-  set_paused: "Change Dusk.Chess pause setting",
-};
-
 /** What the wallet shows before someone approves, in the words of the app: an entry each, and a prize for the winner. */
-function displayFields(action: EscrowAction): { label: string; value: string }[] {
+function displayFields(action: EscrowAction, cfg: ResolvedEscrowClientConfig): { label: string; value: string }[] {
   const fields: { label: string; value: string }[] = [];
   const matchId = matchIdOf(action);
   const deposit = depositOf(action);
@@ -113,7 +110,7 @@ function displayFields(action: EscrowAction): { label: string; value: string }[]
   if (action.fn === "settle") fields.push({ label: "Outcome", value: action.outcome });
   if (action.fn === "claim_for") fields.push({ label: "Paid to", value: action.player });
   if (action.fn === "set_paused") fields.push({ label: "New funding", value: action.paused ? "Paused" : "Open" });
-  fields.push({ label: "Network", value: `Dusk Testnet (${TESTNET_CHAIN_ID})` });
+  fields.push({ label: "Network", value: `${cfg.chain.networkLabel} (${cfg.chain.chainId})` });
   return fields;
 }
 
@@ -126,14 +123,16 @@ export function createEscrowClient(parts: {
   node: DuskNode;
   contract: DuskContract;
   wallet: DuskWallet | null;
+  config?: EscrowClientConfig;
 }): EscrowClient {
   const { entry, node, contract, wallet } = parts;
+  const cfg = resolveClientConfig(parts.config);
 
   const checkNode: EscrowClient["checkNode"] = async () => {
     const info = await node.info();
-    if (info.chainId !== TESTNET_CHAIN_NUMBER) {
+    if (info.chainId !== cfg.chain.chainNumber) {
       throw new DeploymentError(
-        `This node is on ${info.chainId === null ? "an unknown chain" : `chain ${info.chainId}`}. Dusk.Chess only works on ${TESTNET_CHAIN_ID}.`
+        `This node is on ${info.chainId === null ? "an unknown chain" : `chain ${info.chainId}`}. ${cfg.appName} only works on ${cfg.chain.chainId}.`
       );
     }
     const config = info.json.vm_config;
@@ -146,7 +145,7 @@ export function createEscrowClient(parts: {
 
   // Reads share one successful check. A failed one is forgotten, so the next read tries again.
   let checked: Promise<NodeFacts> | null = null;
-  const onTestnet = (): Promise<NodeFacts> => {
+  const onExpectedChain = (): Promise<NodeFacts> => {
     checked ??= checkNode().catch((error: unknown) => {
       checked = null;
       throw error;
@@ -155,7 +154,7 @@ export function createEscrowClient(parts: {
   };
 
   async function read(fnName: string, args?: unknown): Promise<unknown> {
-    await onTestnet();
+    await onExpectedChain();
     try {
       return await contract.read(fnName, args);
     } catch (error) {
@@ -164,13 +163,13 @@ export function createEscrowClient(parts: {
   }
 
   const readHeight = async (): Promise<bigint> => {
-    await onTestnet();
+    await onExpectedChain();
     return BigInt((await node.latestBlock()).height);
   };
 
   const readStatus = async (): Promise<EscrowStatus> => {
     const status = decodeStatus(await read("get_status"));
-    if (status.chainId !== TESTNET_CHAIN_NUMBER || status.contractId !== entry.contractId) {
+    if (status.chainId !== cfg.chain.chainNumber || status.contractId !== entry.contractId) {
       throw new DeploymentError("The contract reports a different chain or contract ID than this build expects.");
     }
     return status;
@@ -180,7 +179,7 @@ export function createEscrowClient(parts: {
     decodeMatch(await read("get_match", bytes32(parseBytes32Hex(matchId, "The match ID"))));
 
   const readBalance = async (account: string): Promise<bigint> => {
-    await onTestnet();
+    await onExpectedChain();
     return (await node.account(parseAccount(account))).balance;
   };
 
@@ -209,7 +208,16 @@ export function createEscrowClient(parts: {
         // Only a courtesy check. The wallet and the node enforce it, so a failed read doesn't block an exit.
         readBalance(account).catch(() => undefined),
       ]);
-      const verdict = evaluateAction(action, { match, status, height, account, balanceLux });
+      const verdict = evaluateAction(action, {
+        match,
+        status,
+        height,
+        account,
+        balanceLux,
+        gasLimit: cfg.gasLimit,
+        gasPrice: cfg.gasPrice,
+        deadlineSafetyBufferBlocks: cfg.deadlineSafetyBufferBlocks,
+      });
       if (!verdict.ok) return refuse(verdict.reason);
     } catch (error) {
       return refuse(messageOf(error));
@@ -221,10 +229,10 @@ export function createEscrowClient(parts: {
         privacy: "public",
         // The stake goes in `deposit`. `amount` is a separate transfer and stays unset.
         ...(deposit !== null ? { deposit } : {}),
-        gas: { limit: DEFAULT_GAS_LIMIT, price: DEFAULT_GAS_PRICE },
-        chain: { chainId: TESTNET_CHAIN_ID },
-        expected: { chainId: TESTNET_CHAIN_ID, account },
-        display: { title: TITLES[action.fn], fields: displayFields(action) },
+        gas: { limit: cfg.gasLimit, price: cfg.gasPrice },
+        chain: { chainId: cfg.chain.chainId },
+        expected: { chainId: cfg.chain.chainId, account },
+        display: { title: cfg.titles[action.fn], fields: displayFields(action, cfg) },
       });
       return { kind: "sent", hash };
     } catch (raw) {
@@ -282,8 +290,10 @@ export function openEscrow(options: {
   nodeUrl: string;
   wallet: DuskWallet;
   fetch?: typeof fetch;
+  config?: EscrowClientConfig;
 }): EscrowClient {
-  const { entry, nodeUrl, wallet } = options;
+  const { entry, nodeUrl, wallet, config } = options;
+  const cfg = resolveClientConfig(config);
   const contractId = parseHex64(entry.contractId);
   const driverSha256 = parseHex64(entry.driverSha256);
   if (!contractId) throw new DeploymentError("The contract ID is missing or malformed.");
@@ -293,7 +303,7 @@ export function openEscrow(options: {
     nodeUrl,
     wallet,
     contracts: {
-      escrow: { contractId, driverUrl: entry.driverUrl, driverSha256, chain: { chainId: TESTNET_CHAIN_ID } },
+      escrow: { contractId, driverUrl: entry.driverUrl, driverSha256, chain: { chainId: cfg.chain.chainId } },
     },
     ...custom,
   });
@@ -302,5 +312,6 @@ export function openEscrow(options: {
     node: createDuskNode({ url: nodeUrl, ...custom }),
     contract: app.contract("escrow"),
     wallet,
+    ...(config ? { config } : {}),
   });
 }
