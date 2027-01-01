@@ -1,14 +1,18 @@
 #!/usr/bin/env node
-// Local, read-only and dependency-free. Paths are relative to the script, not cwd.
+// Local and read-only. It imports nothing but Node, and inspects the installed node_modules, so run
+// `pnpm install --frozen-lockfile` first. Paths are relative to the script, not cwd.
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 
 const root = resolve(import.meta.dirname, "../..");
 const path = (name) => resolve(root, name);
 const read = (name) => readFileSync(path(name), "utf8").replace(/^\uFEFF/, "");
 const json = (name) => JSON.parse(read(name));
 const artifacts = "contracts/chess-escrow/artifacts";
+// A test that imports the licence rules below runs no gates. Started as a script, it always runs them all.
+const isScript = Boolean(process.argv[1]) && existsSync(process.argv[1])
+  && realpathSync.native(process.argv[1]) === realpathSync.native(import.meta.filename);
 let total = 0;
 let failures = 0;
 
@@ -17,6 +21,7 @@ function requireGate(condition, message) {
 }
 
 function check(label, run) {
+  if (!isScript) return;
   total++;
   try {
     const detail = run();
@@ -234,6 +239,153 @@ check("Web and shared pnpm importers exclude banned chess packages", () => {
   for (const dir of webWorkspaces()) requireGate(seen.has(dir), `missing pnpm-lock.yaml importer ${dir}`);
 });
 
+// Licences that web code may come under. A package under any other one stops the release until
+// someone has read that licence and added it here, so this list only names what it is sure of.
+const allowedLicences = new Set([
+  "0BSD", "Apache-2.0", "BlueOak-1.0.0", "BSD-2-Clause", "BSD-3-Clause", "CC-BY-4.0", "CC0-1.0", "ISC",
+  "MIT", "MPL-2.0", "OFL-1.1", "Unlicense", "WTFPL", "Zlib",
+]);
+// Known, so that "GPL-3.0-only OR MIT" can be read, and never enough on their own.
+const refusedLicences = new Set(
+  ["AGPL-1.0", "AGPL-3.0", "GPL-1.0", "GPL-2.0", "GPL-3.0", "LGPL-2.0", "LGPL-2.1", "LGPL-3.0"]
+    .flatMap((id) => [id, `${id}-only`, `${id}-or-later`]),
+);
+// Each one only adds permissions to the licence before it.
+const licenceExceptions = new Set([
+  "Autoconf-exception-3.0", "Bison-exception-2.2", "Classpath-exception-2.0", "Font-exception-2.0",
+  "GCC-exception-3.1", "LLVM-exception",
+]);
+
+/**
+ * What an SPDX expression comes down to: "allowed", "refused", or "unreadable" for anything that isn't
+ * one in full. OR needs one side that is allowed and AND needs both, but every name in it has to be a
+ * known one either way: "MIT OR garbage" is no expression. Operators are upper case, as SPDX writes them.
+ */
+function judgeExpression(text) {
+  const tokens = text.match(/[()]|[^\s()]+/g) ?? [];
+  let at = 0;
+  const unreadable = () => {
+    throw new SyntaxError("not an SPDX licence expression");
+  };
+  const any = () => {
+    let allowed = all();
+    while (tokens[at] === "OR") {
+      at++;
+      allowed = all() || allowed;
+    }
+    return allowed;
+  };
+  const all = () => {
+    let allowed = one();
+    while (tokens[at] === "AND") {
+      at++;
+      allowed = one() && allowed;
+    }
+    return allowed;
+  };
+  const one = () => {
+    const token = tokens[at++];
+    if (token === "(") {
+      const allowed = any();
+      return tokens[at++] === ")" ? allowed : unreadable();
+    }
+    // "GPL-2.0+" is the old way to write "or later". A name that already says which versions takes no plus.
+    const id = token?.replace(/(?<!-only|-or-later)\+$/, "");
+    if (!allowedLicences.has(id) && !refusedLicences.has(id)) unreadable();
+    if (tokens[at] === "WITH") {
+      at++;
+      if (!licenceExceptions.has(tokens[at++])) unreadable();
+    }
+    return allowedLicences.has(id);
+  };
+  try {
+    const allowed = any();
+    return at < tokens.length ? "unreadable" : allowed ? "allowed" : "refused";
+  } catch (error) {
+    if (error instanceof SyntaxError) return "unreadable";
+    throw error;
+  }
+}
+
+/** The same for whatever stands in a package.json. Old packages write `{ type }`, or a list to choose from. */
+export function judgeLicence(raw) {
+  if (typeof raw === "string") return judgeExpression(raw);
+  if (Array.isArray(raw)) {
+    const each = raw.map(judgeLicence);
+    if (each.length === 0 || each.includes("unreadable")) return "unreadable";
+    return each.includes("allowed") ? "allowed" : "refused";
+  }
+  return typeof raw?.type === "string" ? judgeExpression(raw.type) : "unreadable";
+}
+
+check("Resolved web runtime dependency tree has no banned package and only allowed licences", () => {
+  const rootReal = realpathSync(root);
+  const withinRoot = (dir) => dir === rootReal || dir.startsWith(`${rootReal}${sep}`);
+  const workspaces = webWorkspaces();
+  const workspaceDirs = new Set(workspaces.map((dir) => realpathSync(path(dir))));
+  const seen = new Set();
+  const findPkg = (dep, from) => {
+    let cur = from;
+    while (withinRoot(cur)) {
+      const cand = join(cur, "node_modules", dep);
+      if (existsSync(join(cand, "package.json"))) {
+        const target = realpathSync(cand);
+        requireGate(withinRoot(target), `dependency ${dep} escapes repository root: ${target}`);
+        return target;
+      }
+      if (cur === rootReal) break;
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+    return null;
+  };
+  const walk = (pkgDir) => {
+    const real = realpathSync(pkgDir);
+    requireGate(withinRoot(real), `package escapes repository root: ${real}`);
+    if (seen.has(real)) return;
+    seen.add(real);
+    const pkgPath = join(real, "package.json");
+    requireGate(existsSync(pkgPath), `missing package.json at ${real}`);
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    const name = typeof pkg.name === "string" ? pkg.name : real;
+    const isWorkspace = workspaceDirs.has(real);
+    if (typeof pkg.name === "string") {
+      requireGate(!banned.test(pkg.name), `banned transitive package ${pkg.name}`);
+    }
+    const licence = pkg.license ?? pkg.licenses;
+    // Our own packages are private and may leave it out.
+    if (!isWorkspace || licence !== undefined) {
+      const verdict = judgeLicence(licence);
+      requireGate(verdict === "allowed", `${verdict} licence on ${name}: ${JSON.stringify(licence)}`);
+    }
+    const bundled = [
+      ...(Array.isArray(pkg.bundledDependencies) ? pkg.bundledDependencies : []),
+      ...(Array.isArray(pkg.bundleDependencies) ? pkg.bundleDependencies : []),
+    ];
+    const required = new Set([
+      ...Object.keys(pkg.dependencies ?? {}),
+      ...bundled,
+      ...Object.keys(pkg.peerDependencies ?? {}).filter((dep) => !pkg.peerDependenciesMeta?.[dep]?.optional),
+    ]);
+    const optional = new Set([
+      ...Object.keys(pkg.optionalDependencies ?? {}),
+      ...Object.keys(pkg.peerDependencies ?? {}).filter((dep) => Boolean(pkg.peerDependenciesMeta?.[dep]?.optional)),
+    ]);
+    for (const dep of new Set([...required, ...optional])) {
+      const found = findPkg(dep, real);
+      if (found) walk(found);
+      else requireGate(!required.has(dep), `unresolved required runtime dependency ${dep} of ${name}`);
+    }
+  };
+  for (const dir of workspaces) {
+    const nm = path(`${dir}/node_modules`);
+    requireGate(existsSync(nm), `missing ${dir}/node_modules — run pnpm install first`);
+    walk(path(dir));
+  }
+  return `${seen.size} packages`;
+});
+
 check("Escrow client PHASE1_DRIVER_SHA256 matches the current manifest", () => {
   const sha256 = json(`${artifacts}/manifest.json`)["chess_escrow_data_driver.wasm"].sha256;
   const source = read("packages/escrow-client/src/deployments.ts").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -327,5 +479,7 @@ check("Phase 1 deployment requires an explicit address or DUSK_DEPLOY_ADDRESS", 
     && /^\s*--address\s+\$Address\s/im.test(script), "missing deployer input, guard or wallet argument");
 });
 
-console.log(`${total - failures}/${total} release gates passed, ${failures} failed.`);
-process.exitCode = failures ? 1 : 0;
+if (isScript) {
+  console.log(`${total - failures}/${total} release gates passed, ${failures} failed.`);
+  process.exitCode = failures ? 1 : 0;
+}

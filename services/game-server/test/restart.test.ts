@@ -3,9 +3,13 @@ import { TERMINATION as T, verifyRecordReplay } from "@duskchess/game-record";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MatchManager } from "../src/match-manager.ts";
+import { createDb } from "../src/db.ts";
+import { startServer } from "../src/server.ts";
+import { recordListening, takeOver } from "../src/store.ts";
 import { DATABASE_URL } from "./database-url.ts";
-import { CASUAL, Client, createSchema, MATE, ORIGIN, outage, play, seat, startTestServer, type TestServer } from "./helpers.ts";
+import { CASUAL, Client, createSchema, MATE, ORIGIN, outage, play, seat, startTestServer, TestClock, testConfig, type TestServer } from "./helpers.ts";
 
 let schema: Awaited<ReturnType<typeof createSchema>>;
 const running: (() => Promise<void>)[] = [];
@@ -106,6 +110,7 @@ describe("after a restart", () => {
     await first.stop();
     const second = await start();
     const back = await reconnect(white, second.url);
+    await back.on("match.state", (d) => d.pausedByServer);
     await second.clock.advance(60_200);
     const resumed = await back.on("match.state", (d) => !d.pausedByServer);
     expect(resumed.d).toMatchObject({ ply: 1, opponentOnline: false, clocks: { running: null } });
@@ -296,9 +301,172 @@ describe("after a restart", () => {
     await back.on("lobby.seek.remove", (d) => d.seekId === lost.seekId);
     expect(back.log.some((m) => m.t === "lobby.seek.remove" && m.d.seekId === kept.seekId)).toBe(false);
   });
+
+  it("does not start recovery reconnection timers before the server is listening", async () => {
+    const first = await start();
+    const { white, black, matchId } = await seat(first);
+    await play(white, black, matchId, "e2e4 e7e5");
+    await first.stop();
+
+    const clock = new TestClock();
+    const recovering = vi.spyOn(MatchManager.prototype, "recover");
+    const second = await startServer(testConfig(), { validate: true, schema: schema.schema, clock });
+    running.push(() => second.stop());
+    const manager = recovering.mock.contexts[0] as MatchManager;
+    const row = recovering.mock.calls[0]![0];
+    recovering.mockRestore();
+    manager.onDbOutage();
+    manager.onDbRecovered();
+    manager.presence(row.white_session_id, null);
+    manager.presence(row.black_session_id, null);
+    await clock.advance(1);
+    expect((await manager.view(row.white_session_id, matchId))?.pausedByServer).toBe(true);
+    manager.presence(row.white_session_id, clock.nowNs());
+    manager.presence(row.black_session_id, clock.nowNs());
+    manager.onDbOutage();
+    manager.onDbRecovered();
+    // Longer than RESUME_WAIT_MS (60 s) + ABANDON_MS (45 s) before `listen()` opens.
+    await clock.advance(110_000);
+    const beforeListen = (await schema.admin.query("SELECT phase, end_phase FROM (SELECT phase, result AS end_phase FROM matches WHERE id = $1) t", [matchId])).rows[0];
+    expect(beforeListen).toEqual({ phase: "LIVE", end_phase: null });
+
+    await second.app.listen({ host: "127.0.0.1", port: 0 });
+    const url = second.app.listeningOrigin;
+    const back = await reconnect(white, url);
+    expect((await back.on("match.state")).d).toMatchObject({ matchId, phase: "LIVE", pausedByServer: true, clocks: { running: null } });
+    // Now the full 60 s reconnect window starts from listen().
+    await clock.advance(59_000);
+    const from = back.mark;
+    await back.send("match.state", { matchId });
+    expect((await back.on("match.state", () => true, from)).d.pausedByServer).toBe(true);
+    await clock.advance(1_200);
+    expect((await back.on("match.state", (d) => !d.pausedByServer)).d.phase).toBe("LIVE");
+  }, 30_000);
+
+  it("persists a >120 s outage decision even if an intermediate startup crashes right after takeOver", async () => {
+    const first = await start();
+    const { white, black, matchId } = await seat(first);
+    await play(white, black, matchId, "e2e4 e7e5");
+    await first.stop();
+    await downFor(600);
+
+    // Intermediate process runs takeOver() and crashes before recovering matches (even if heartbeat is touched).
+    const probeDb = createDb(DATABASE_URL, { schema: schema.schema });
+    try {
+      await takeOver(probeDb);
+    } finally {
+      await probeDb.end();
+    }
+    await downFor(5);
+
+    const second = await start();
+    const back = await reconnect(white, second.url);
+    const from = back.mark;
+    await back.send("match.state", { matchId });
+    const { d } = await back.on("match.state", () => true, from);
+    expect(d.phase).toBe("ENDED");
+    expect(d.end).toMatchObject({ result: 4, termination: T.SERVER_ABORT });
+  }, 30_000);
+
+  it("commits the cumulative outage decision with the listening heartbeat before a second crash", async () => {
+    const first = await start();
+    const { white, matchId } = await seat(first);
+    await first.stop();
+    await downFor(115);
+    const probe = createDb(DATABASE_URL, { schema: schema.schema });
+    try {
+      const { epoch, downMs } = await takeOver(probe);
+      expect(downMs).toBeLessThan(120_000);
+      await downFor(125);
+      expect(await recordListening(probe, epoch - 1n, downMs)).toBeNull();
+      expect(await recordListening(probe, epoch, downMs)).toBeGreaterThan(120_000);
+      const { rows } = await probe.query("SELECT phase, outage_abort FROM matches WHERE id = $1", [matchId]);
+      expect(rows).toEqual([{ phase: "LIVE", outage_abort: true }]);
+    } finally {
+      await probe.end(); // No manager had a chance to persist the result.
+    }
+    const next = await start();
+    const back = await reconnect(white, next.url);
+    await back.send("match.state", { matchId });
+    expect((await back.on("match.state")).d.end).toMatchObject({ result: 4, termination: T.SERVER_ABORT });
+  });
+
+  it("accumulates downtime across repeated failed startups that never reach listen()", async () => {
+    const first = await start();
+    const { white, black, matchId } = await seat(first);
+    await play(white, black, matchId, "e2e4 e7e5");
+    await first.stop();
+
+    // Three failed startup attempts 50 s apart never call listen(); alive_at stays at the original stop time.
+    const probeDb = createDb(DATABASE_URL, { schema: schema.schema });
+    try {
+      for (const elapsed of [50, 100, 150]) {
+        await downFor(elapsed);
+        await takeOver(probeDb);
+      }
+    } finally {
+      await probeDb.end();
+    }
+
+    const second = await start();
+    const back = await reconnect(white, second.url);
+    const from = back.mark;
+    await back.send("match.state", { matchId });
+    const { d } = await back.on("match.state", () => true, from);
+    expect(d.phase).toBe("ENDED");
+    expect(d.end).toMatchObject({ result: 4, termination: T.SERVER_ABORT });
+  }, 30_000);
+
+  it("does not advance alive_at before listen() and aborts games whose cumulative startup outage exceeds 120 s", async () => {
+    const first = await start();
+    const { white, black, matchId } = await seat(first);
+    await play(white, black, matchId, "e2e4 e7e5");
+    await first.stop();
+    await downFor(115);
+    const before = (await schema.admin.query("SELECT alive_at FROM server_heartbeat")).rows[0].alive_at.getTime();
+
+    const clock = new TestClock();
+    const second = await startServer(testConfig(), { validate: true, schema: schema.schema, clock });
+    running.push(() => second.stop());
+    // 10 s spent before listen(): heartbeat loop must not touch alive_at, and 115 s + 10 s = 125 s > 120 s.
+    await clock.advance(10_000);
+    const stillBefore = (await schema.admin.query("SELECT alive_at FROM server_heartbeat")).rows[0].alive_at.getTime();
+    expect(stillBefore).toBe(before);
+
+    await second.app.listen({ host: "127.0.0.1", port: 0 });
+    const back = await reconnect(white, second.app.listeningOrigin);
+    await expect.poll(async () => (await schema.admin.query("SELECT phase FROM matches WHERE id = $1", [matchId])).rows[0].phase).toBe("ENDED");
+    const from = back.mark;
+    await back.send("match.state", { matchId });
+    const { d } = await back.on("match.state", () => true, from);
+    expect(d.phase).toBe("ENDED");
+    expect(d.end).toMatchObject({ result: 4, termination: T.SERVER_ABORT });
+  }, 30_000);
 });
 
 describe("two servers at once", () => {
+  it("bounds the entire fenced drain even when the last pool client never returns", async () => {
+    let exited = false;
+    const shutdown = new AbortController();
+    const old = await startTestServer(schema.schema, {}, { shutdown, onFenced: () => { exited = true; } });
+    const held = await old.db.connect();
+    try {
+      await takeOver(old.db);
+      await old.clock.advance(5_500);
+      await expect.poll(() => shutdown.signal.aborted).toBe(true);
+      const ending = old.stop();
+      await old.clock.advance(23_000);
+      expect(exited).toBe(false);
+      await old.clock.advance(2_500);
+      await ending;
+      expect(exited).toBe(true);
+    } finally {
+      held.release();
+      await old.stop();
+      await expect.poll(() => old.db.ended).toBe(true);
+    }
+  });
+
   it("only the new one can write, and the old one hangs up as soon as it notices", async () => {
     const old = await start();
     const { white, black, matchId } = await seat(old);
@@ -320,6 +488,12 @@ describe("two servers at once", () => {
     await start();
     await old.clock.advance(5_100);
     await expect.poll(() => visitor.closed).toBe(1012);
+    // Once fenced, the old server refuses new requests (503 while closing, then listener closed).
+    const immediate = await fetch(`${old.url}/api/session`, { method: "POST", headers: { origin: ORIGIN } }).then((r) => r.status, () => 0);
+    expect([0, 503]).toContain(immediate);
+    await expect
+      .poll(() => fetch(`${old.url}/api/session`, { method: "POST", headers: { origin: ORIGIN } }).then((r) => r.status, () => 0))
+      .toBe(0);
   });
 });
 
@@ -353,5 +527,55 @@ describe("a database that goes away in the middle of a game", () => {
     back();
     await server.clock.advance(6_000);
     expect((await black.on("match.state", (d) => d.end !== null)).d).toMatchObject({ ply: 2, end: { result: 4, termination: T.SERVER_ABORT } });
+  }, 30_000);
+
+  it("does not forfeit a reconnected player by abandonment after a database outage reopens the game", async () => {
+    const server = await start();
+    const { white, black, matchId } = await seat(server);
+    await play(white, black, matchId, "e2e4 e7e5");
+    await white.leave();
+    // Advance almost to the 45 s abandonment deadline, then reconnect White just past 45 s while a DB outage prevents storing abandonment.
+    await server.clock.advance(44_900);
+    const db = server.db as unknown as { connect: (...args: unknown[]) => Promise<{ query: (...a: unknown[]) => Promise<unknown> }> };
+    const origConnect = db.connect;
+    let releaseFinish = (): void => {};
+    let finishBlocked = false;
+    const finishGate = new Promise<void>((resolve) => (releaseFinish = resolve));
+    db.connect = (...connectArgs) => {
+      if (typeof connectArgs[0] === "function") return origConnect.apply(server.db, connectArgs);
+      return Promise.resolve(origConnect.apply(server.db, connectArgs)).then((client) => {
+        const origTxQuery = client.query;
+        client.query = async (...args) => {
+          const sql = typeof args[0] === "string" ? args[0] : String((args[0] as { text?: string })?.text ?? "");
+          if (!finishBlocked && sql.includes("phase = 'ENDED'")) {
+            finishBlocked = true;
+            await finishGate;
+            throw Object.assign(new Error("connection terminated"), { code: "57P01" });
+          }
+          return origTxQuery.apply(client, args);
+        };
+        return client;
+      });
+    };
+    try {
+      await server.clock.advance(200);
+      await expect.poll(() => finishBlocked).toBe(true);
+      // White reconnects at 45.1 s (dropped by the late-reconnect guard while finish is in flight).
+      const reconnected = await reconnect(white, server.url);
+      // The abandonment write now fails as a DB outage, pausing and then reopening the game.
+      releaseFinish();
+      await server.clock.advance(6_000);
+      // Clocks resume; because White is already online, 50 s of normal play must NOT abandon White.
+      await server.clock.advance(50_000);
+      const from = reconnected.mark;
+      await reconnected.send("match.state", { matchId });
+      const { d } = await reconnected.on("match.state", () => true, from);
+      expect(d.phase).toBe("LIVE");
+      expect(d.end).toBeNull();
+      await reconnected.send("match.resign", { matchId });
+    } finally {
+      releaseFinish();
+      db.connect = origConnect;
+    }
   }, 30_000);
 });

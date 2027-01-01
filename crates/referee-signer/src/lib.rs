@@ -8,6 +8,7 @@ use std::env;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use dusk_bytes::Serializable;
@@ -23,6 +24,10 @@ use zeroize::Zeroizing;
 
 const KEY_VAR: &str = "DUSKCHESS_REFEREE_KEY_FILE";
 const MIN_BLOCKS: u64 = 6;
+/// One deadline for both nodes' snapshots and the final checks under the journal lock.
+const RPC_BUDGET: Duration = Duration::from_secs(25);
+/// Freshness checks also have a smaller budget while holding the journal lock.
+const FRESHNESS_BUDGET: Duration = Duration::from_secs(8);
 
 /// Context passed to a [`RecordValidator`] when validating a raw game record before signing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +93,8 @@ pub fn parse_hex32(input: &str) -> Result<[u8; 32], &'static str> {
 pub struct Snapshot {
     #[serde(skip)]
     nodes: Vec<node::Node>,
+    #[serde(skip)]
+    rpc_deadline: Option<Instant>,
     pub current_height: u64,
     #[serde(default)]
     pub finalized_height: Option<u64>,
@@ -175,13 +182,19 @@ impl Referee {
     /// Completes (rolls forward) any validated pending signing reservation left behind by
     /// a crash between durable reservation and journal commit, or cleans up a post-commit
     /// stale reservation. Works offline, including after a match's on-chain deadline has passed.
-    pub fn recover_pending(&self, journal: Option<&Path>, init_journal: bool) -> Result<bool> {
+    pub fn recover_pending(
+        &self,
+        journal: Option<&Path>,
+        init_journal: bool,
+        expected_contract: Option<[u8; 32]>,
+    ) -> Result<bool> {
         let pk = PublicKey::from(&*self.key);
         journal::recover(
             journal.unwrap_or(&self.default_journal),
             init_journal,
             &self.key,
             &pk,
+            expected_contract.map(dusk_core::abi::ContractId::from),
         )
     }
 
@@ -253,9 +266,14 @@ impl Referee {
             &pk,
             &message,
             || {
+                let freshness = Instant::now() + FRESHNESS_BUDGET;
+                let deadline = snapshot
+                    .rpc_deadline
+                    .map_or(freshness, |end| end.min(freshness));
                 for node in &snapshot.nodes {
-                    snapshot.check_margin(node.fetch_tip_height()?)?;
+                    snapshot.check_margin(node.fetch_tip_height_within(deadline)?)?;
                 }
+                ensure!(Instant::now() < deadline, "node RPC deadline exceeded");
                 Ok(())
             },
         )

@@ -1,15 +1,25 @@
+#[cfg_attr(
+    not(any(debug_assertions, feature = "offline-fixture")),
+    allow(dead_code)
+)]
 mod common;
 
-use std::{fs, path::Path, process::Command};
+use std::fs;
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
+use std::{path::Path, process::Command};
 
 use common::*;
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 use duskchess_referee_signer::Snapshot;
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 use escrow_types::MatchState;
 use serde_json::Value;
 use tempfile::tempdir;
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 const WHITE_WIN: &str = "5nLtYqdhZGnRUPotWV2qrqPiGdHVHmVdQXnADPrA2kLSqsqUYuDVJTBcg2vRNij7Qt";
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 fn fixture(dir: &Path, snapshot: &Snapshot, outcome: Option<&str>, hash: u8) -> Command {
     fs::write(
         dir.join("fixture.json"),
@@ -27,6 +37,7 @@ fn fixture(dir: &Path, snapshot: &Snapshot, outcome: Option<&str>, hash: u8) -> 
     cmd
 }
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 #[test]
 fn golden_vectors_at_six_blocks_and_idempotent_retries() {
     let dir = tempdir().unwrap();
@@ -81,6 +92,7 @@ fn golden_vectors_at_six_blocks_and_idempotent_retries() {
     failure(&mut fixture(dir, &s, None, 0x22), "state Verification");
 }
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 #[test]
 fn every_sign_checks_the_entire_saved_journal_and_accepts_legacy_v1() {
     let dir = tempdir().unwrap();
@@ -151,6 +163,7 @@ fn every_sign_checks_the_entire_saved_journal_and_accepts_legacy_v1() {
     );
 }
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 #[test]
 fn conflicting_decisions_are_refused_without_mutation() {
     let dir = tempdir().unwrap();
@@ -175,6 +188,7 @@ fn conflicting_decisions_are_refused_without_mutation() {
     assert_eq!(fs::read(journal).unwrap(), before);
 }
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 #[test]
 fn racing_processes_commit_only_one_outcome() {
     let dir = tempdir().unwrap();
@@ -187,6 +201,7 @@ fn racing_processes_commit_only_one_outcome() {
     );
 }
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 #[test]
 fn racing_domains_commit_only_one_game_hash() {
     let dir = tempdir().unwrap();
@@ -199,6 +214,7 @@ fn racing_domains_commit_only_one_game_hash() {
     );
 }
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 fn race(dir: &Path, mut a: Command, mut b: Command) {
     let first = std::thread::spawn(move || a.output().unwrap());
     let second = b.output().unwrap();
@@ -220,6 +236,7 @@ fn race(dir: &Path, mut a: Command, mut b: Command) {
     );
 }
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 #[test]
 fn refuse_invalid_snapshot_even_on_retry() {
     let dir = tempdir().unwrap();
@@ -250,6 +267,7 @@ fn refuse_invalid_snapshot_even_on_retry() {
     failure(&mut fixture(dir, &s, None, 0x22), "referee_pk");
 }
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 #[test]
 fn five_blocks_and_height_overflow_fail_closed() {
     let dir = tempdir().unwrap();
@@ -263,6 +281,7 @@ fn five_blocks_and_height_overflow_fail_closed() {
     assert!(!dir.join("journal.json").exists());
 }
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 #[test]
 fn corrupt_journal_or_changed_signed_fields_never_return_a_signature() {
     let dir = tempdir().unwrap();
@@ -326,6 +345,7 @@ fn missing_unreadable_or_bad_keys_fail_without_echoing_input() {
 fn cli_enforces_exclusive_sources_and_exact_input_types() {
     let dir = tempdir().unwrap();
     let dir = dir.path();
+    #[cfg(any(debug_assertions, feature = "offline-fixture"))]
     failure(&mut sign(dir, None, 0x22), "--unsafe-offline-fixture");
     failure(
         sign(dir, None, 0x22).args(["--fixture", "x"]),
@@ -335,6 +355,7 @@ fn cli_enforces_exclusive_sources_and_exact_input_types() {
         sign(dir, None, 0x22).args(["--node-url", "http://localhost"]),
         "--contract-id",
     );
+    #[cfg(any(debug_assertions, feature = "offline-fixture"))]
     failure(
         sign(dir, None, 0x22).args([
             "--unsafe-offline-fixture",
@@ -347,7 +368,12 @@ fn cli_enforces_exclusive_sources_and_exact_input_types() {
         "cannot be used",
     );
     failure(
-        sign(dir, Some("draw"), 0x22).args(["--unsafe-offline-fixture", "x"]),
+        sign(dir, Some("draw"), 0x22).args([
+            "--node-url",
+            "http://localhost",
+            "--contract-id",
+            &"ab".repeat(32),
+        ]),
         "WhiteWin",
     );
     failure(
@@ -360,6 +386,7 @@ fn cli_enforces_exclusive_sources_and_exact_input_types() {
     );
 }
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 #[test]
 fn funded_match_rejects_different_hashes_in_either_domain_order() {
     let verify = (None, 0x22);
@@ -380,6 +407,7 @@ fn funded_match_rejects_different_hashes_in_either_domain_order() {
     }
 }
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 #[test]
 fn default_journal_follows_the_key_across_working_directories() {
     let keys = tempdir().unwrap();
@@ -415,6 +443,7 @@ fn default_journal_follows_the_key_across_working_directories() {
     assert_eq!(fs::read(path).unwrap(), before);
 }
 
+#[cfg(any(debug_assertions, feature = "offline-fixture"))]
 #[test]
 fn init_never_replaces_another_keys_journal_or_an_unknown_version() {
     let dir = tempdir().unwrap();
@@ -460,6 +489,11 @@ fn recover_subcommand_commits_valid_pending_offline_and_is_idempotent() {
     let s = snapshot(dir);
     let journal = dir.join("journal.json");
     let pending = dir.join("journal.json.pending.json");
+    // --init-journal without an existing journal and without a pending reservation fails instead of printing clean.
+    failure(
+        cli(dir).args(["recover", "--journal", "journal.json", "--init-journal"]),
+        "no pending reservation to recover",
+    );
     fs::write(
         &journal,
         serde_json::json!({"version": 2, "referee_pk": s.status.referee_pk, "entries": []})
@@ -481,25 +515,49 @@ fn recover_subcommand_commits_valid_pending_offline_and_is_idempotent() {
         game_hash: &[0x22; 32],
     }
     .verification_message();
-    fs::write(
-        &pending,
-        serde_json::to_vec(&serde_json::json!({
-            "version": 1,
-            "referee_pk": s.status.referee_pk,
-            "sequence": 1,
-            "contract_id": s.status.contract_id,
-            "match_id": hex::encode(s.match_id),
-            "domain": "DUSKCHESS_VERIFY_V1",
-            "outcome": null,
-            "game_hash": hex::encode([0x22u8; 32]),
-            "message": hex::encode(&msg),
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    let mut key_bytes = [0u8; 32];
+    key_bytes[0] = 5;
+    let valid_pending = authenticated_pending_json(
+        key_bytes,
+        s.status.referee_pk,
+        1,
+        s.status.contract_id,
+        s.match_id,
+        "DUSKCHESS_VERIFY_V1",
+        None,
+        [0x22u8; 32],
+        &msg,
+    );
 
+    // Forged MAC is refused before signing.
+    let mut forged = valid_pending.clone();
+    forged["mac"] = serde_json::json!("00".repeat(32));
+    fs::write(&pending, serde_json::to_vec(&forged).unwrap()).unwrap();
+    failure(
+        cli(dir).args(["recover", "--journal", "journal.json"]),
+        "mac mismatch",
+    );
+
+    // Valid authenticated pending reservation rejects a mismatched --contract-id, then commits with the matching one.
+    fs::write(&pending, serde_json::to_vec(&valid_pending).unwrap()).unwrap();
+    failure(
+        cli(dir).args([
+            "recover",
+            "--journal",
+            "journal.json",
+            "--contract-id",
+            &"aa".repeat(32),
+        ]),
+        "contract_id",
+    );
     assert_eq!(
-        success(cli(dir).args(["recover", "--journal", "journal.json"])),
+        success(cli(dir).args([
+            "recover",
+            "--journal",
+            "journal.json",
+            "--contract-id",
+            &hex::encode(s.status.contract_id.as_bytes()),
+        ])),
         "recovered"
     );
     assert!(!pending.exists());
@@ -507,5 +565,22 @@ fn recover_subcommand_commits_valid_pending_offline_and_is_idempotent() {
         success(cli(dir).args(["recover", "--journal", "journal.json"])),
         "clean"
     );
+    #[cfg(any(debug_assertions, feature = "offline-fixture"))]
     assert_eq!(success(&mut fixture(dir, &s, None, 0x22)), VERIFY);
+}
+
+#[cfg(not(any(debug_assertions, feature = "offline-fixture")))]
+#[test]
+fn default_release_rejects_offline_fixture() {
+    let dir = tempdir().unwrap();
+    let dir = dir.path();
+    let s = snapshot(dir);
+    fs::write(dir.join("fixture.json"), serde_json::to_vec(&s).unwrap()).unwrap();
+    for outcome in [None, Some("Draw")] {
+        failure(
+            sign(dir, outcome, 0x22).args(["--unsafe-offline-fixture", "fixture.json"]),
+            "unexpected argument '--unsafe-offline-fixture'",
+        );
+    }
+    assert!(!dir.join("test.key.journal.json").exists());
 }

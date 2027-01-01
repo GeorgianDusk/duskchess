@@ -18,14 +18,30 @@ function useRecord(view: Ended) {
   const loaded = useLoad(async () => checkRecord(await api.record(view.matchId), view), view.matchId, view.end.gameHash);
   const onChain = useHashOnChain(view);
   const check = loaded.data;
+  const staked = view.escrow !== null;
   const differs = check?.ok === true && onChain.hash !== null && onChain.hash !== check.gameHash;
-  const state: "checking" | "unread" | "verified" | "bad" = check ? (check.ok && !differs ? "verified" : "bad") : loaded.error ? "unread" : "checking";
+  const chainPending = check?.ok === true && staked && onChain.hash === null;
+  const state: "checking" | "unread" | "local" | "chain_unread" | "verified" | "bad" = check
+    ? !check.ok || differs
+      ? "bad"
+      : chainPending
+        ? onChain.loading
+          ? "checking"
+          : onChain.error !== null
+            ? "chain_unread"
+            : "local"
+        : "verified"
+    : loaded.error
+      ? "unread"
+      : "checking";
   return { check, onChain, state, error: loaded.error, differs };
 }
 
 const SUMMARY = {
-  checking: { text: "Checking…", tone: "warning", icon: "reset" },
+  checking: { text: "Checking…", tone: "neutral", icon: "reset" },
   unread: { text: "Not checked", tone: "warning", icon: "alert" },
+  local: { text: "Checked locally", tone: "neutral", icon: "check" },
+  chain_unread: { text: "Checked locally", tone: "warning", icon: "alert" },
   verified: { text: "Verified", tone: "success", icon: "check" },
   bad: { text: "Not verified", tone: "danger", icon: "alert" },
 } as const;
@@ -117,8 +133,12 @@ export function Result({ view }: { view: Ended }) {
                 <Badge tone="success">Record matches the hash on chain</Badge>
               ) : differs ? (
                 <Badge tone="danger">Record differs from the hash on chain</Badge>
+              ) : onChain.loading ? (
+                <Badge tone="neutral">Comparing it with the hash on chain…</Badge>
               ) : (
-                <Badge tone="accent">{onChain.error ? "The chain can’t be read right now" : "Its hash isn’t on chain yet"}</Badge>
+                <Badge tone={onChain.error ? "warning" : "neutral"}>
+                  {onChain.error ? "The chain can’t be read right now" : "Its hash isn’t on chain yet"}
+                </Badge>
               )}
               {view.escrow ? (
                 <MatchFacts escrow={view.escrow}>

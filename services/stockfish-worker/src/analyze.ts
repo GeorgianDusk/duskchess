@@ -95,10 +95,13 @@ export async function analyzeGame(game: CheckedGame, search: Search, options: An
   const report = async (color: Color): Promise<PlayerReport> => {
     const mine = candidates.filter((c) => c.mover === color);
     const losses: number[] = [];
+    const scoredTimes: number[] = [];
     let top1 = 0;
     let top3 = 0;
+    // Match one MultiPV line's share of the node budget so single-move follow-ups don't double total CPU cost.
+    const playedNodes = Math.max(1, Math.ceil(options.nodesPerPosition / 3));
     // The budget covers every position searched, so one that turns out to be decided still uses it up.
-    for (const { ply, uci } of spread(mine, options.maxPositions)) {
+    for (const { ply, uci, elapsedMs } of spread(mine, options.maxPositions)) {
       const before = moves.slice(0, ply - 1);
       const lines = await search(startFen, before, { nodes: options.nodesPerPosition, multiPv: 3 });
       const best = bestOf(lines);
@@ -106,11 +109,12 @@ export async function analyzeGame(game: CheckedGame, search: Search, options: An
       const rank = lines.findIndex((line) => line.uci === uci);
       if (rank === 0) top1++;
       if (rank >= 0) top3++;
-      const played = lines[rank] ?? bestOf(await search(startFen, before, { nodes: options.nodesPerPosition, multiPv: 3, only: uci }));
+      const played = lines[rank] ?? bestOf(await search(startFen, before, { nodes: playedNodes, multiPv: 3, only: uci }));
       losses.push(Math.min(MAX_LOSS_CP, Math.max(0, best.cp - played.cp)));
+      scoredTimes.push(elapsedMs);
     }
 
-    const counts = { positions: losses.length, timedMoves: mine.length };
+    const counts = { positions: losses.length, timedMoves: scoredTimes.length };
     if (losses.length < MIN_POSITIONS) {
       const none = { acpl: null, top1Rate: null, top3Rate: null, timeEntropy: null, engineSignal: false, timingSignal: false };
       return { status: "INSUFFICIENT_DATA", ...counts, ...none };
@@ -118,7 +122,7 @@ export async function analyzeGame(game: CheckedGame, search: Search, options: An
     const acpl = mean(losses);
     const top1Rate = top1 / losses.length;
     const top3Rate = top3 / losses.length;
-    const entropy = timeEntropy(mine.map((c) => c.elapsedMs));
+    const entropy = timeEntropy(scoredTimes);
     const engineSignal = acpl <= thresholds.maxAcpl && top1Rate >= thresholds.minTop1 && top3Rate >= thresholds.minTop3;
     const timingSignal = entropy <= thresholds.maxTimeEntropy;
     return {

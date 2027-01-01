@@ -60,6 +60,8 @@ export class Hub {
   countSession = (sessionId: string): number => this.#sessions.get(sessionId)?.conns.size ?? 0;
   countIp = (ip: string): number => [...this.#conns].filter((conn) => conn.ip === ip).length;
   isOnline = (sessionId: string): boolean => this.#sessions.has(sessionId);
+  /** True while connected or still inside the 20 s disconnect grace window before `onGone` fires. */
+  isPresent = (sessionId: string): boolean => this.#sessions.has(sessionId) || this.#leaving.has(sessionId);
   lobbyConns = (): Conn[] => [...this.#conns].filter((conn) => conn.lobby);
   connsOf = (sessionId: string): Conn[] => [...(this.#sessions.get(sessionId)?.conns ?? [])];
   visitors = (): Visitor[] => [...this.#sessions.values()].map((s) => s.visitor);

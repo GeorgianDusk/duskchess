@@ -3,15 +3,17 @@ import {
   DEFAULT_NODE_URL,
   evaluateAction,
   formatDusk,
-  loadRecoverable,
+  heldFor,
   parseAccount,
   planRecovery,
+  readRecoverableMatches,
   recoveryCommand,
   staleRecords,
   type ContractEntry,
   type EscrowAction,
   type EscrowStatus,
   type MatchRecord,
+  type RecoverableMatches,
   type RecoveryPlan,
 } from "@duskchess/escrow-client";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -145,14 +147,15 @@ function RecoverCard(props: {
 type Staleness = Readonly<{ catchingUp: boolean }>;
 
 /** When the chain can't be read, no new block arrives to trigger a refresh, so that counts as a failed one. */
-function useStaleness(loaded: { data: { readAt: bigint } | null; error: string | null }): Staleness | null {
+function useStaleness(loaded: Loaded<{ readAt: bigint }>): Staleness | null {
   const { tip } = useChain();
   if (!loaded.data) return null;
   const { readAt } = loaded.data;
   const error = loaded.error ?? tip.error;
   const why = staleRecords({ readAt, height: tip.height, error });
   // The height is polled on its own, so a record can be read before its first answer, or in the block after its last one.
-  return why === null ? null : { catchingUp: error === null && (tip.height === null || tip.height < readAt) };
+  // After a while in the background the records are old, and by then they are already being read again.
+  return why === null ? null : { catchingUp: error === null && (loaded.loading || tip.height === null || tip.height < readAt) };
 }
 
 /** Buttons and commands are off either way. Only a real failure is worth an alarm. */
@@ -170,35 +173,64 @@ function Stale({ stale, retry }: { stale: Staleness | null; retry: () => void })
   );
 }
 
-type Held = Awaited<ReturnType<typeof loadRecoverable>> & Readonly<{ readAt: bigint; status: EscrowStatus }>;
+type Held = RecoverableMatches & Readonly<{ readAt: bigint; status: EscrowStatus; searchNumber: number }>;
+/** `searchFailed`: the records are as new as they say, but the last search for more of them didn't get to its end. */
+type Found = Loaded<Held> & Readonly<{ searchFailed: boolean; pendingDiscovery: boolean }>;
 type HeldProps = Readonly<{ entry: ContractEntry; viewer: string; lookups: number; retry: () => void }>;
 
-/** The matches of one escrow that hold the viewer's money: from the start, or from where an earlier search stopped. */
-function useHeld({ entry, viewer, lookups }: HeldProps, after?: string): Loaded<Held> {
+/**
+ * The matches of one escrow that hold the viewer's money: from the start, or from where an earlier search stopped.
+ *
+ * The search looks at every match the escrow ever had, which can take longer than many blocks. So it runs once, and again
+ * only when someone asks for it or a transaction ends. A new block just reads the matches that it found again.
+ */
+function useHeld({ entry, viewer, lookups }: HeldProps, after?: string): Found {
   const { clientFor, nodeUrl, revision, tip } = useChain();
   const client = clientFor(entry);
-  return useLive(
-    async () => {
-      // The height comes first, so each record is at least as new as `readAt`.
-      const readAt = await client.readHeight();
-      const [status, held] = await Promise.all([client.readStatus(), loadRecoverable(client, viewer, after)]);
-      return { readAt, status, ...held };
-    },
-    `${entry.id}:${viewer}:${nodeUrl}`,
+  const subject = `${entry.id}:${viewer}:${nodeUrl}`;
+  const searches = useRef(0);
+  const search = useLive(
+    async () => ({ ...(await client.matchesWithFunds(viewer, after)), number: ++searches.current }),
+    subject,
     // A new match can move the place where the search before this one stops. This list stays up while it is read again.
-    `${revision}:${lookups}:${after ?? ""}`,
-    tip.height
+    after ?? "",
+    // Someone who asks again during a search doesn't lose what it has done so far. Another one follows it.
+    `${revision}:${lookups}`
   );
+  const list = search.data;
+  /** Whose matches have been readable before. */
+  const readable = useRef<string | null>(null);
+  const records = useLive(
+    list
+      ? async () => {
+          // The height comes right before the status and match reads, so each record is at least as new as `readAt`.
+          const readAt = await client.readHeight();
+          const [status, all] = await Promise.all([client.readStatus(), readRecoverableMatches(client, list.ids)]);
+          const unread = all.filter(({ error }) => error !== null);
+          // When none of them can be read any more, that says nothing new about them. The last records stay up, marked as old.
+          if (all.length > 0 && unread.length === all.length && readable.current === subject) throw new Error(unread[0]?.error ?? "");
+          if (unread.length < all.length) readable.current = subject;
+          // One that was paid out since the search holds nothing for the viewer any more.
+          const matches = all.filter(({ match }) => match === null || heldFor(match, viewer) > 0n);
+          return { readAt, status, matches, truncated: list.truncated, nextCursor: list.nextCursor, searchNumber: list.number };
+        }
+      : null,
+    subject,
+    `${list?.number}:${revision}`,
+    `${lookups}:${tip.height}`
+  );
+  const pendingDiscovery = list !== null && list.ids.length > 0 && records.data?.searchNumber !== list.number;
+  return { ...records, error: list ? records.error : search.error, searchFailed: search.error !== null, pendingDiscovery };
 }
 
 /** What one search found, then the search behind it once someone asks for that. `earlier` counts the matches above. */
-function HeldList({ found, earlier, ...props }: HeldProps & { found: Loaded<Held>; earlier: number }) {
+function HeldList({ found, earlier, ...props }: HeldProps & { found: Found; earlier: number }) {
   const { entry, viewer, retry } = props;
   const [more, setMore] = useState(false);
   const stale = useStaleness(found);
-  const { data } = found;
-  if (!data) {
-    return found.error ? (
+  const { data, searchFailed, pendingDiscovery } = found;
+  if (!data || (searchFailed && data.matches.length === 0 && !data.truncated && data.nextCursor === null)) {
+    return found.error || searchFailed ? (
       <Notice tone="danger" title="Couldn't load these matches.">
         <p>You may still have $DUSK to claim. Try again.</p>
         <button type="button" onClick={retry}>
@@ -214,8 +246,18 @@ function HeldList({ found, earlier, ...props }: HeldProps & { found: Loaded<Held
   return (
     <>
       <Stale stale={stale} retry={retry} />
+      {searchFailed && stale === null ? (
+        <Notice tone="warning" title="Couldn't look for other matches.">
+          <p>You can still claim the ones below. Refresh to look again.</p>
+          <button type="button" onClick={retry}>
+            Refresh
+          </button>
+        </Notice>
+      ) : null}
       {matches.length === 0 && !truncated && stale === null ? (
-        <p className="muted">{total ? "That's all. Nothing more to claim for this wallet." : "Nothing to claim for this wallet."}</p>
+        <p className="muted">
+          {pendingDiscovery ? CHECKING : total ? "That's all. Nothing more to claim for this wallet." : "Nothing to claim for this wallet."}
+        </p>
       ) : null}
       {truncated && nextCursor === null ? (
         <Notice tone="warning" title="There may be more matches.">
@@ -455,11 +497,14 @@ function ContractFacts({ entry }: { entry: ContractEntry }) {
 }
 
 /** One match, the connection and the contracts: for whoever wants to look closer, and for when something is broken. */
-function Advanced({ viewer, lookups, retry }: { viewer: string | null; lookups: number; retry: () => void }) {
+function Advanced({ viewer }: { viewer: string | null }) {
   const { registry, nodeUrl } = useChain();
   const [text, setText] = useState("");
   const [matchId, setMatchId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Counted apart from the lists above, which needn't be searched again for one match.
+  const [lookups, setLookups] = useState(0);
+  const retry = (): void => setLookups((n) => n + 1);
   const lookUp = (event: FormEvent): void => {
     event.preventDefault();
     const id = matchIdFrom(text);
@@ -475,7 +520,7 @@ function Advanced({ viewer, lookups, retry }: { viewer: string | null; lookups: 
         <section>
           <h2>Can't find your match?</h2>
           <form onSubmit={lookUp} className="stack">
-            <Field label="Match ID" error={error} hint="Copy the match ID from Match details or Verified on the game page.">
+            <Field label="Match ID" error={error} hint="Copy the match ID from the game page. Open Match details, or the Verified or Checked locally button after the game.">
               {(ids) => <input {...ids} className="mono" value={text} spellCheck={false} autoComplete="off" onChange={(e) => setText(e.target.value)} />}
             </Field>
             <button type="submit">Look up</button>
@@ -569,7 +614,7 @@ export function Recover() {
       {viewer
         ? registry.contracts.map((entry) => <ContractSection key={entry.id} entry={entry} viewer={viewer} lookups={lookups} retry={retry} />)
         : null}
-      <Advanced viewer={viewer} lookups={lookups} retry={retry} />
+      <Advanced viewer={viewer} />
     </div>
   );
 }

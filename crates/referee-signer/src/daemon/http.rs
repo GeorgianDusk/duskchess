@@ -15,6 +15,7 @@ use tiny_http::{Header, StatusCode};
 const MAX_HANDLERS: usize = 16;
 const MAX_HEADERS: u64 = 16 * 1024;
 const MAX_BODY: usize = 16 * 1024;
+const HEADER_TIMEOUT: Duration = Duration::from_secs(2);
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn set_remaining_timeout(socket: &TcpStream, deadline: Instant) -> io::Result<()> {
@@ -65,10 +66,15 @@ pub(super) struct Request<'a> {
 
 impl<'a> Request<'a> {
     fn parse(stream: DeadlineSocket<'a>) -> Result<Self> {
-        let mut reader = BufReader::new(stream);
+        let header_deadline = stream.deadline.min(Instant::now() + HEADER_TIMEOUT);
+        let header_stream = DeadlineSocket {
+            socket: stream.socket,
+            deadline: header_deadline,
+        };
+        let mut reader = BufReader::new(header_stream);
         let mut head = (&mut reader).take(MAX_HEADERS);
         let mut line = String::new();
-        set_remaining_timeout(stream.socket, stream.deadline)?;
+        set_remaining_timeout(stream.socket, header_deadline)?;
         head.read_line(&mut line)?;
         let mut parts = line
             .strip_suffix("\r\n")
@@ -83,7 +89,7 @@ impl<'a> Request<'a> {
         let mut headers = Vec::new();
         loop {
             line.clear();
-            set_remaining_timeout(stream.socket, stream.deadline)?;
+            set_remaining_timeout(stream.socket, header_deadline)?;
             head.read_line(&mut line)?;
             let line = line
                 .strip_suffix("\r\n")
@@ -97,6 +103,8 @@ impl<'a> Request<'a> {
                     .map_err(|_| anyhow::anyhow!("invalid header"))?,
             );
         }
+        // Headers finished within the tight unauthenticated budget; restore the full request deadline for body reads.
+        reader.get_mut().deadline = stream.deadline;
         Ok(Self {
             method,
             path,

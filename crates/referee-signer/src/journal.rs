@@ -13,16 +13,19 @@ use dusk_core::{
 use escrow_types::{ATTESTATION_LEN, Outcome, REQUIRED_CHAIN_ID, SETTLE_DOMAIN, VERIFY_DOMAIN};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 use crate::atomic_write;
 
 const VERSION: u32 = 2;
 const PENDING_VERSION: u32 = 1;
+const PENDING_MAC_DOMAIN: &[u8] = b"duskchess.pending-reservation.mac.v1";
 
 #[derive(Clone, Copy)]
 struct VerifiedJournal {
     sha256: [u8; 32],
-    referee_pk_bytes: [u8; 96],
+    referee_pk: PublicKey,
     version: u32,
     count: usize,
 }
@@ -45,7 +48,7 @@ fn verified_cache() -> &'static Mutex<HashMap<PathBuf, VerifiedJournal>> {
 
 fn cached(path: &Path, sha256: [u8; 32], pk: &PublicKey) -> Option<VerifiedJournal> {
     let entry = *verified_cache().lock().ok()?.get(path)?;
-    (entry.sha256 == sha256 && entry.referee_pk_bytes == pk.to_bytes()).then_some(entry)
+    (entry.sha256 == sha256 && entry.referee_pk == *pk).then_some(entry)
 }
 
 pub(super) fn default_path(key: &Path) -> PathBuf {
@@ -75,13 +78,17 @@ pub(super) fn check_regular_exists(path: &Path, label: &str) -> Result<bool> {
     }
 }
 
-/// Re-establishes durability for an already-visible pending reservation file and its
-/// parent directory before signing (covers crashes between rename and directory fsync).
-fn sync_path_and_parent(path: &Path) -> Result<()> {
-    File::open(path)
-        .context("cannot open pending reservation for sync")?
+/// Re-establishes durability for an already-visible file and its parent directory
+/// (covers crashes between rename and directory fsync).
+fn sync_path_and_parent(path: &Path, count_pending_sync: bool) -> Result<()> {
+    // Windows requires write access on the handle for FlushFileBuffers (sync_all).
+    File::options()
+        .read(true)
+        .write(true)
+        .open(path)
+        .with_context(|| format!("cannot open {} for sync", path.display()))?
         .sync_all()
-        .context("cannot sync pending reservation")?;
+        .with_context(|| format!("cannot sync {}", path.display()))?;
     #[cfg(unix)]
     if let Some(parent) = path.parent() {
         let parent = if parent.as_os_str().is_empty() {
@@ -90,12 +97,16 @@ fn sync_path_and_parent(path: &Path) -> Result<()> {
             parent
         };
         File::open(parent)
-            .context("cannot open pending reservation directory for sync")?
+            .with_context(|| format!("cannot open {} directory for sync", path.display()))?
             .sync_all()
-            .context("cannot sync pending reservation directory")?;
+            .with_context(|| format!("cannot sync {} directory", path.display()))?;
     }
     #[cfg(test)]
-    PENDING_SYNC_CALLS.set(PENDING_SYNC_CALLS.get() + 1);
+    if count_pending_sync {
+        PENDING_SYNC_CALLS.set(PENDING_SYNC_CALLS.get() + 1);
+    }
+    #[cfg(not(test))]
+    let _ = count_pending_sync;
     Ok(())
 }
 
@@ -147,8 +158,9 @@ struct Entry {
     message: Option<String>,
 }
 
-/// Write-ahead signing intent persisted and `fsync`'d under the journal lock before any
-/// signature is produced. Guarantees crash-safe equivocation and sequence-slot reservation.
+/// Write-ahead signing intent persisted, authenticated with an HMAC-SHA256 keyed from
+/// the referee secret key, and `fsync`'d under the journal lock before any signature is
+/// produced. Guarantees crash-safe equivocation and sequence-slot reservation.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PendingReservation {
@@ -158,12 +170,82 @@ struct PendingReservation {
     #[serde(flatten)]
     decision: Decision,
     message: String,
+    mac: String,
+}
+
+fn compute_pending_mac(
+    sk: &SecretKey,
+    version: u32,
+    referee_pk: &PublicKey,
+    sequence: u64,
+    decision: &Decision,
+    message_hex: &str,
+) -> [u8; 32] {
+    let key_bytes = Zeroizing::new(sk.to_bytes());
+    let mac_key: Zeroizing<[u8; 32]> = Zeroizing::new(
+        Sha256::new()
+            .chain_update(PENDING_MAC_DOMAIN)
+            .chain_update(key_bytes.as_slice())
+            .finalize()
+            .into(),
+    );
+    let mut ipad = Zeroizing::new([0x36u8; 64]);
+    let mut opad = Zeroizing::new([0x5cu8; 64]);
+    for (i, b) in mac_key.iter().enumerate() {
+        ipad[i] ^= b;
+        opad[i] ^= b;
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad.as_slice());
+    inner.update(version.to_le_bytes());
+    inner.update(referee_pk.to_bytes());
+    inner.update(sequence.to_le_bytes());
+    inner.update(decision.contract_id.as_bytes());
+    inner.update(decision.match_id);
+    inner.update((decision.domain.len() as u32).to_le_bytes());
+    inner.update(decision.domain.as_bytes());
+    inner.update([decision.outcome.map_or(0, |o| o as u8)]);
+    inner.update(decision.game_hash);
+    inner.update((message_hex.len() as u32).to_le_bytes());
+    inner.update(message_hex.as_bytes());
+    let inner_hash = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(opad.as_slice());
+    outer.update(inner_hash);
+    outer.finalize().into()
 }
 
 impl PendingReservation {
+    fn new(
+        sk: &SecretKey,
+        referee_pk: PublicKey,
+        sequence: u64,
+        decision: Decision,
+        message: String,
+    ) -> Self {
+        let mac = hex::encode(compute_pending_mac(
+            sk,
+            PENDING_VERSION,
+            &referee_pk,
+            sequence,
+            &decision,
+            &message,
+        ));
+        Self {
+            version: PENDING_VERSION,
+            referee_pk,
+            sequence,
+            decision,
+            message,
+            mac,
+        }
+    }
+
     fn read_and_validate(
         path: &Path,
+        sk: Option<&SecretKey>,
         pk: &PublicKey,
+        expected_contract: Option<ContractId>,
     ) -> Result<Option<(Self, [u8; ATTESTATION_LEN])>> {
         if !check_regular_exists(path, "pending reservation")? {
             return Ok(None);
@@ -183,6 +265,12 @@ impl PendingReservation {
             pending.sequence >= 1,
             "invalid pending reservation sequence"
         );
+        if let Some(contract_id) = expected_contract {
+            ensure!(
+                pending.decision.contract_id == contract_id,
+                "pending reservation contract_id differs from configured contract"
+            );
+        }
         let domain = pending.decision.domain_bytes();
         ensure!(
             pending.decision.domain.as_bytes() == domain,
@@ -195,6 +283,23 @@ impl PendingReservation {
             pending.decision.matches_message(domain, &message),
             "pending reservation decision differs from message"
         );
+        let mut provided_mac = [0u8; 32];
+        hex::decode_to_slice(&pending.mac, &mut provided_mac)
+            .context("invalid pending reservation mac")?;
+        if let Some(sk) = sk {
+            let expected_mac = compute_pending_mac(
+                sk,
+                pending.version,
+                &pending.referee_pk,
+                pending.sequence,
+                &pending.decision,
+                &pending.message,
+            );
+            ensure!(
+                bool::from(expected_mac.ct_eq(&provided_mac)),
+                "pending reservation mac mismatch"
+            );
+        }
         Ok(Some((pending, message)))
     }
 }
@@ -240,7 +345,7 @@ impl Journal {
     fn cache_verified(&self, path: &Path, sha256: [u8; 32]) {
         let entry = VerifiedJournal {
             sha256,
-            referee_pk_bytes: self.referee_pk.to_bytes(),
+            referee_pk: self.referee_pk,
             version: self.version,
             count: self.entries.len(),
         };
@@ -275,12 +380,7 @@ impl Journal {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn summary(path: &Path, pk: &PublicKey) -> Result<(usize, [u8; 32])> {
-        Self::summary_inner(path, pk)
-    }
-
-    fn summary_inner(path: &Path, pk: &PublicKey) -> Result<(usize, [u8; 32])> {
         let _lock = lock(path)?;
         let pending = pending_path(path);
         let pending_exists = check_regular_exists(&pending, "pending reservation")?;
@@ -290,7 +390,7 @@ impl Journal {
             return Ok((entry.count, entry.sha256));
         }
         let (journal, sha256) = load_verified(path, pk, &bytes)?;
-        if let Some((res, msg)) = PendingReservation::read_and_validate(&pending, pk)? {
+        if let Some((res, msg)) = PendingReservation::read_and_validate(&pending, None, pk, None)? {
             ensure!(
                 journal.matches_last_committed(&res, &msg),
                 "unresolved pending reservation in decision journal"
@@ -299,8 +399,9 @@ impl Journal {
         Ok((journal.entries.len(), sha256))
     }
 
+    #[cfg(test)]
     pub(super) fn count(path: &Path, pk: &PublicKey) -> Result<usize> {
-        Ok(Self::summary_inner(path, pk)?.0)
+        Ok(Self::summary(path, pk)?.0)
     }
 
     pub(super) fn empty(referee_pk: PublicKey) -> Self {
@@ -380,6 +481,7 @@ impl Journal {
         }
         Ok(recorded)
     }
+
     fn commit_signed(
         &mut self,
         path: &Path,
@@ -427,9 +529,16 @@ pub(super) fn record(
     message: &[u8],
     check_freshness: impl FnOnce() -> Result<()>,
 ) -> Result<String> {
-    record_with_signer(path, init, decision, pk, message, check_freshness, |msg| {
-        Ok(sk.sign(msg))
-    })
+    record_with_signer(
+        path,
+        init,
+        decision,
+        sk,
+        pk,
+        message,
+        check_freshness,
+        |msg| Ok(sk.sign(msg)),
+    )
 }
 
 fn load_verified(path: &Path, pk: &PublicKey, bytes: &[u8]) -> Result<(Journal, [u8; 32])> {
@@ -453,10 +562,12 @@ fn next_sequence(journal: &Journal) -> Result<u64> {
         .context("journal sequence overflow")
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn record_with_signer(
     path: &Path,
     init: bool,
     decision: Decision,
+    sk: &SecretKey,
     pk: &PublicKey,
     message: &[u8],
     check_freshness: impl FnOnce() -> Result<()>,
@@ -488,8 +599,13 @@ pub(super) fn record_with_signer(
     let message_hex = hex::encode(message_arr);
 
     let mut resuming_pending = false;
-    if let Some((res, pending_msg)) = PendingReservation::read_and_validate(&pending, pk)? {
+    if let Some((res, pending_msg)) =
+        PendingReservation::read_and_validate(&pending, Some(sk), pk, None)?
+    {
         if journal.matches_last_committed(&res, &pending_msg) {
+            if existing {
+                sync_path_and_parent(path, false)?;
+            }
             remove_if_exists(&pending)?;
         } else {
             ensure!(
@@ -521,6 +637,7 @@ pub(super) fn record_with_signer(
         }
     }
 
+    // Skip re-querying chain tips under the lock for idempotent replays of already-recorded decisions.
     if let Some(signature) = journal.lookup(&decision)? {
         pk.verify(&signature, message_arr)
             .map_err(|_| anyhow::anyhow!("signature failed local verification"))?;
@@ -532,15 +649,15 @@ pub(super) fn record_with_signer(
     check_freshness()?;
 
     if resuming_pending {
-        sync_path_and_parent(&pending)?;
+        sync_path_and_parent(&pending, true)?;
     } else {
-        let reservation = PendingReservation {
-            version: PENDING_VERSION,
-            referee_pk: *pk,
-            sequence: next_sequence(&journal)?,
-            decision: decision.clone(),
-            message: message_hex.clone(),
-        };
+        let reservation = PendingReservation::new(
+            sk,
+            *pk,
+            next_sequence(&journal)?,
+            decision.clone(),
+            message_hex,
+        );
         atomic_write(&pending, &serde_json::to_vec_pretty(&reservation)?, false)
             .context("cannot persist pending signing reservation")?;
     }
@@ -549,22 +666,73 @@ pub(super) fn record_with_signer(
     journal.commit_signed(path, existing, decision, message_arr, signature)
 }
 
-/// Rolls forward a validated, sequence-matching pending signing reservation into the main
-/// journal (or cleans up a post-commit stale reservation). Returns `Ok(true)` if a pending
-/// reservation was recovered or cleaned, `Ok(false)` if none existed.
-pub(super) fn recover(path: &Path, init: bool, sk: &SecretKey, pk: &PublicKey) -> Result<bool> {
+/// Validates the committed journal and any existing pending reservation (including MAC,
+/// contract ID, and sequence) without signing. Used on daemon startup before touching any
+/// remote node so tampered files fail closed immediately while actual signing waits until
+/// node/contract verification succeeds.
+pub(super) fn preflight_pending(
+    path: &Path,
+    sk: &SecretKey,
+    pk: &PublicKey,
+    expected_contract: Option<ContractId>,
+) -> Result<()> {
+    let _lock = lock(path)?;
+    let bytes = fs::read(path).context("cannot open decision journal")?;
+    let (journal, _) = load_verified(path, pk, &bytes)?;
+    let pending = pending_path(path);
+    let Some((res, pending_msg)) =
+        PendingReservation::read_and_validate(&pending, Some(sk), pk, expected_contract)?
+    else {
+        return Ok(());
+    };
+    if journal.matches_last_committed(&res, &pending_msg) {
+        return Ok(());
+    }
+    ensure!(
+        res.sequence == next_sequence(&journal)?,
+        "pending reservation sequence mismatch"
+    );
+    ensure!(
+        journal.lookup(&res.decision)?.is_none(),
+        "pending reservation duplicates an already-recorded decision"
+    );
+    Ok(())
+}
+
+/// Rolls forward a validated, authenticated, sequence-matching pending signing reservation
+/// into the main journal (or cleans up a post-commit stale reservation). Returns `Ok(true)`
+/// if a pending reservation was recovered or cleaned, `Ok(false)` if none existed.
+pub(super) fn recover(
+    path: &Path,
+    init: bool,
+    sk: &SecretKey,
+    pk: &PublicKey,
+    expected_contract: Option<ContractId>,
+) -> Result<bool> {
     let _lock = lock(path)?;
     let pending = pending_path(path);
+    let validated_pending =
+        PendingReservation::read_and_validate(&pending, Some(sk), pk, expected_contract)?;
     let (mut journal, existing) = match fs::read(path) {
         Ok(bytes) => (load_verified(path, pk, &bytes)?.0, true),
-        Err(e) if e.kind() == ErrorKind::NotFound && init => (Journal::empty(*pk), false),
+        Err(e) if e.kind() == ErrorKind::NotFound && init => {
+            ensure!(
+                validated_pending.is_some(),
+                "decision journal missing at {} and no pending reservation to recover",
+                path.display()
+            );
+            (Journal::empty(*pk), false)
+        }
         Err(e) => return Err(e).context("cannot open decision journal"),
     };
 
-    let Some((res, pending_msg)) = PendingReservation::read_and_validate(&pending, pk)? else {
+    let Some((res, pending_msg)) = validated_pending else {
         return Ok(false);
     };
     if journal.matches_last_committed(&res, &pending_msg) {
+        if existing {
+            sync_path_and_parent(path, false)?;
+        }
         remove_if_exists(&pending)?;
         return Ok(true);
     }
@@ -578,8 +746,20 @@ pub(super) fn recover(path: &Path, init: bool, sk: &SecretKey, pk: &PublicKey) -
         "pending reservation duplicates an already-recorded decision"
     );
 
-    sync_path_and_parent(&pending)?;
+    sync_path_and_parent(&pending, true)?;
     let signature = sk.sign(&pending_msg);
     journal.commit_signed(path, existing, res.decision, &pending_msg, signature)?;
     Ok(true)
+}
+
+#[cfg(test)]
+pub(super) fn test_pending_json(
+    sk: &SecretKey,
+    pk: PublicKey,
+    sequence: u64,
+    decision: Decision,
+    message: &[u8],
+) -> serde_json::Value {
+    let res = PendingReservation::new(sk, pk, sequence, decision, hex::encode(message));
+    serde_json::to_value(res).unwrap()
 }

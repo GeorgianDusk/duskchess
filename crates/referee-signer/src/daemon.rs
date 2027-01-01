@@ -7,17 +7,25 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use clap::Args;
-use dusk_core::signatures::bls::PublicKey;
+use dusk_core::{abi::ContractId, signatures::bls::PublicKey};
 use escrow_types::{EscrowStatus, Outcome, REQUIRED_CHAIN_ID};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{env, net::SocketAddr, path::PathBuf};
+use std::{
+    env,
+    io::{self, Write},
+    net::SocketAddr,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use subtle::ConstantTimeEq;
 use tiny_http::Header;
 use zeroize::Zeroizing;
 
 mod http;
+
+const STATUS_TIP_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Args)]
 pub struct ServeArgs {
@@ -131,54 +139,111 @@ impl ServeArgs {
     }
 
     pub fn run_with_validator_on_ready<V: RecordValidator>(
-        self,
+        mut self,
         validator: V,
         on_ready: impl FnOnce(SocketAddr),
     ) -> Result<()> {
+        if self.secondary_node_url.is_none() {
+            self.secondary_node_url = match env::var("SECONDARY_NODE_URL") {
+                Ok(url) => {
+                    let trimmed = url.trim();
+                    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+                }
+                Err(env::VarError::NotPresent) => None,
+                Err(env::VarError::NotUnicode(_)) => {
+                    anyhow::bail!("SECONDARY_NODE_URL must be valid UTF-8")
+                }
+            };
+        }
         let tokens = Tokens::from_env()?;
         let referee = Referee::from_env()?;
         let pk = PublicKey::from(&*referee.key);
-        // Complete any validated write-ahead reservation left by a prior mid-sign crash
-        // before verifying the journal or serving status/signing requests.
-        journal::recover(&self.journal, false, &referee.key, &pk)?;
-        Journal::count(&self.journal, &pk)?;
+        let expected_contract = Some(ContractId::from(self.contract_id));
+        // Validate the committed journal and any pending reservation (MAC, contract ID,
+        // sequence) before touching any remote node, so tampered files fail closed immediately.
+        journal::preflight_pending(&self.journal, &referee.key, &pk, expected_contract)?;
         let node = Node::new(&self.node_url)?;
-        let status = node.status(self.contract_id)?;
+        let deadline = Instant::now() + crate::RPC_BUDGET;
+        let status = node.status(self.contract_id, deadline)?;
         ensure!(
             status.referee_pk == pk,
             "escrow referee_pk differs from own key"
         );
         if let Some(url) = &self.secondary_node_url {
             ensure!(
-                same_configuration(&status, &Node::new(url)?.status(self.contract_id)?),
+                same_configuration(
+                    &status,
+                    &Node::new(url)?.status(self.contract_id, deadline)?
+                ),
                 "nodes disagree on escrow status"
             );
         }
+        // Only roll forward (sign & commit) a validated pending reservation AFTER the node
+        // has confirmed our key matches the configured contract.
+        journal::recover(&self.journal, false, &referee.key, &pk, expected_contract)?;
+        Journal::summary(&self.journal, &pk)?;
         let bind = self.bind.clone();
-        http::serve(&bind, on_ready, move |req| {
-            let route = (req.method.as_str(), req.path.as_str());
-            let Some(role) = tokens.role(&req.headers, route == ("GET", "/v1/status")) else {
-                return Ok((401, json!({"error":"unauthorized"})));
-            };
-            let body = match route {
-                ("GET", "/v1/status") => self.status(&referee, &node, role)?,
-                ("POST", "/v1/verify" | "/v1/settle") => {
-                    let Some(body) = req.read_body()? else {
-                        return Ok((413, json!({"error":"body too large"})));
-                    };
-                    self.sign(&referee, &validator, &body, req.path == "/v1/settle")?
+        let single_node = self.secondary_node_url.is_none();
+        http::serve(
+            &bind,
+            move |addr| {
+                if single_node {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "warning: running with a single Dusk node; configure SECONDARY_NODE_URL or --secondary-node-url for cross-node verification"
+                    );
                 }
-                _ => return Ok((404, json!({"error":"not found"}))),
-            };
-            Ok((200, body))
-        })
+                on_ready(addr);
+            },
+            move |req| {
+                let route = (req.method.as_str(), req.path.as_str());
+                let Some(role) = tokens.role(&req.headers, route == ("GET", "/v1/status")) else {
+                    return Ok((401, json!({"error":"unauthorized"})));
+                };
+                let body = match route {
+                    ("GET", "/v1/status") => self.status(&referee, &node, role)?,
+                    ("POST", "/v1/verify" | "/v1/settle") => {
+                        let Some(body) = req.read_body()? else {
+                            return Ok((413, json!({"error":"body too large"})));
+                        };
+                        self.sign(&referee, &validator, &body, req.path == "/v1/settle")?
+                    }
+                    _ => return Ok((404, json!({"error":"not found"}))),
+                };
+                Ok((200, body))
+            },
+        )
+    }
+
+    fn reconcile_pending_if_present(&self, referee: &Referee, pk: &PublicKey) -> Result<()> {
+        if journal::check_regular_exists(
+            &journal::pending_path(&self.journal),
+            "pending reservation",
+        )? {
+            journal::recover(
+                &self.journal,
+                false,
+                &referee.key,
+                pk,
+                Some(ContractId::from(self.contract_id)),
+            )?;
+        }
+        Ok(())
     }
 
     fn status(&self, referee: &Referee, node: &Node, role: &str) -> Result<Value> {
-        let count = Journal::count(&self.journal, &PublicKey::from(&*referee.key))?;
+        let pk = PublicKey::from(&*referee.key);
+        // Reconcile any authenticated pending reservation when polled by a signing caller
+        // (such as game-server's pre-sign status check) so transient disk errors recover
+        // automatically without restarting the daemon, while keeping status-only tokens read-only.
+        if role == "signer" {
+            self.reconcile_pending_if_present(referee, &pk)?;
+        }
+        let (count, head) = Journal::summary(&self.journal, &pk)?;
+        let tip = node.fetch_tip_height_within(Instant::now() + STATUS_TIP_TIMEOUT)?;
         Ok(
             json!({"refereePk":referee.public_key(),"contractId":hex::encode(self.contract_id),
-            "journalEntries":count,"nodeTip":node.fetch_tip_height()?,"role":role}),
+            "journalEntries":count,"journalHead":hex::encode(head),"nodeTip":tip,"role":role}),
         )
     }
 
@@ -205,10 +270,14 @@ impl ServeArgs {
             outcome,
         };
         let hash = validator.validate(&bytes, &ctx)?;
-        let mut snapshot = Snapshot::from_node(&self.node_url, self.contract_id, id)?;
+        let pk = PublicKey::from(&*referee.key);
+        self.reconcile_pending_if_present(referee, &pk)?;
+        let deadline = Instant::now() + crate::RPC_BUDGET;
+        let mut snapshot =
+            Snapshot::from_node_within(&self.node_url, self.contract_id, id, deadline)?;
         if let Some(url) = &self.secondary_node_url {
             // Each snapshot independently requires funding final before its contract read.
-            let other = Snapshot::from_node(url, self.contract_id, id)?;
+            let other = Snapshot::from_node_within(url, self.contract_id, id, deadline)?;
             ensure!(
                 same_configuration(&snapshot.status, &other.status)
                     && snapshot.record == other.record,

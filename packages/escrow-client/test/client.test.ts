@@ -14,7 +14,7 @@ import {
   PHASE1_DRIVER_SHA256,
   type ContractEntry,
 } from "#deployments";
-import { createEscrowClient, deriveMatchId, openEscrow } from "#escrow";
+import { createEscrowClient, deriveMatchId, openEscrow } from "#index";
 import { isLocked, recheckAction, runAction, type TxState } from "#runner";
 import { bytes32, parseAccount, parseSignature, toU64, validateStakeLux } from "#values";
 import {

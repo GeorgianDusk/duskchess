@@ -14,7 +14,7 @@ import { restoreSiteTheme } from "../src/lib/site-theme";
 import { Connection } from "../src/server/connection";
 import { ServerProvider } from "../src/server/context";
 import { loadPages } from "../src/views/pages";
-import { chainFetch, type FakeChain } from "../../../packages/escrow-client/test/chain.ts";
+import { chainFetch, ORIGIN, type FakeChain } from "../../../packages/escrow-client/test/chain.ts";
 import { CONTRACT, fakeWallet, STATUS } from "../../../packages/escrow-client/test/fixtures.ts";
 import { FakeServer } from "./fake-server";
 
@@ -76,14 +76,35 @@ export const fakeChain = (change: Partial<FakeChain> = {}): FakeChain => ({
   ...change,
 });
 
-export type Setup = { path?: string; server?: FakeServer; chain?: FakeChain; wallet?: ReturnType<typeof fakeWallet>; registry?: ContractRegistry };
+/** Holds back the answer to a request until this resolves. If it rejects, the request fails. */
+export type Hold = (url: URL) => Promise<void> | undefined;
+
+export async function heldFetch(chain: FakeChain, hold?: Hold): Promise<typeof fetch> {
+  const answer = await chainFetch(chain);
+  return async (input, init) => {
+    await hold?.(new URL(input instanceof Request ? input.url : String(input), ORIGIN));
+    return answer(input, init);
+  };
+}
+
+/** The page asks the node again as soon as someone comes back to it. */
+export const pollNow = (): Promise<void> => act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+
+export type Setup = {
+  path?: string;
+  server?: FakeServer;
+  chain?: FakeChain;
+  hold?: Hold | undefined;
+  wallet?: ReturnType<typeof fakeWallet>;
+  registry?: ContractRegistry;
+};
 
 export async function showApp(setup: Setup = {}): Promise<{ host: HTMLElement; server: FakeServer; chain: FakeChain }> {
   const { path = "/", server = new FakeServer(), chain = fakeChain(), registry = REGISTRY } = setup;
   history.replaceState(null, "", path);
   setBase();
   const connection = new Connection({ root: new URL("/", location.href), api: server.api, WebSocket: server.WebSocket });
-  const overrides: ChainOverrides = { registry, fetch: await chainFetch(chain), ...(setup.wallet ? { wallet: setup.wallet.wallet } : {}) };
+  const overrides: ChainOverrides = { registry, fetch: await heldFetch(chain, setup.hold), ...(setup.wallet ? { wallet: setup.wallet.wallet } : {}) };
   const host = await show(
     <ChainProvider overrides={overrides}>
       <ServerProvider connection={connection}>

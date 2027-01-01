@@ -10,3 +10,5 @@ export {
   TESTNET_CHAIN_ID,
   TESTNET_CHAIN_NUMBER,
 } from "#deployments";
+// Named exports win over `export *`, so the root keeps the Dusk.Chess versions of these two.
+export { createEscrowClient, DUSKCHESS_CLIENT_CONFIG, openEscrow } from "#preset";

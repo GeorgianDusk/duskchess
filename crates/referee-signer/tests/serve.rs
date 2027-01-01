@@ -15,6 +15,7 @@ use duskchess_referee_signer::Snapshot;
 use escrow_types::{AttestationFields, Outcome};
 use game_record::{GameRecord, encode_record, game_hash};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -532,9 +533,12 @@ fn signed_responses_replay_and_void_override() {
         let n = node(&s, 2);
         let other = node(&s, 2);
         let d = start(serve(dir.path(), &n.url).args(["--secondary-node-url", &other.url]));
+        let initial_head = hex::encode(Sha256::digest(
+            fs::read(dir.path().join("journal")).unwrap(),
+        ));
         assert_eq!(
             d.status(),
-            json!({"role":"signer","journalEntries":0,"nodeTip":100,"contractId":"ce".repeat(32),"refereePk":s.status.referee_pk})
+            json!({"role":"signer","journalEntries":0,"journalHead":initial_head,"nodeTip":100,"contractId":"ce".repeat(32),"refereePk":s.status.referee_pk})
         );
         let mut bytes = game();
         let hash = game_hash(&bytes);
@@ -558,7 +562,13 @@ fn signed_responses_replay_and_void_override() {
         let signed = d.request("verify", PRIMARY_TOKEN, body(&bytes), 200);
         check(&signed, fields.verification_message());
         assert_eq!(signed, d.request("verify", NEXT_TOKEN, body(&bytes), 200));
-        assert_eq!(d.status()["journalEntries"], 1);
+        let verify_head = hex::encode(Sha256::digest(
+            fs::read(dir.path().join("journal")).unwrap(),
+        ));
+        assert_ne!(verify_head, initial_head);
+        let status_after_verify = d.status();
+        assert_eq!(status_after_verify["journalEntries"], 1);
+        assert_eq!(status_after_verify["journalHead"], verify_head);
         bytes[82] ^= 1;
         let mut different = body(&bytes);
         different["outcome"] = json!(outcome);
@@ -568,8 +578,97 @@ fn signed_responses_replay_and_void_override() {
         settle["outcome"] = json!(outcome);
         let signed = d.request("settle", NEXT_TOKEN, settle, 200);
         check(&signed, fields.settle_message(outcome));
-        assert_eq!(d.status()["journalEntries"], 2);
+        let settle_head = hex::encode(Sha256::digest(
+            fs::read(dir.path().join("journal")).unwrap(),
+        ));
+        assert_ne!(settle_head, verify_head);
+        let status_after_settle = d.status();
+        assert_eq!(status_after_settle["journalEntries"], 2);
+        assert_eq!(status_after_settle["journalHead"], settle_head);
     }
+}
+
+#[test]
+fn secondary_node_url_can_be_configured_via_env_and_empty_value_is_ignored() {
+    let (dir, mut s) = setup();
+    let n = node(&s, 2);
+    // An empty SECONDARY_NODE_URL starts cleanly in single-node mode.
+    let d = start(serve(dir.path(), &n.url).env("SECONDARY_NODE_URL", "   "));
+    assert_eq!(d.status()["journalEntries"], 0);
+    drop(d);
+
+    // A configured SECONDARY_NODE_URL is checked on startup and signing even without the CLI flag.
+    s.status.max_stake_lux += 1;
+    let disagreeing = node(&s, 2);
+    failure(
+        serve(dir.path(), &n.url).env("SECONDARY_NODE_URL", &disagreeing.url),
+        "nodes disagree",
+    );
+}
+
+#[test]
+fn stalled_headers_time_out_before_the_full_request_deadline() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    client
+        .write_all(b"POST /v1/verify HTTP/1.1\r\nHost: localhost\r\n")
+        .unwrap();
+    let start = Instant::now();
+    http::handle(server, start + Duration::from_secs(10), |_| {
+        panic!("incomplete headers must not reach handler");
+    });
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed >= Duration::from_millis(1_800) && elapsed < Duration::from_secs(5),
+        "stalled headers held the worker for {elapsed:?}"
+    );
+}
+
+#[test]
+fn body_read_retains_full_deadline_after_headers_complete() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    let payload = br#"{"ok":true}"#;
+    let headers = format!(
+        "POST /v1/verify HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+        payload.len()
+    );
+    client.write_all(headers.as_bytes()).unwrap();
+    let sender = thread::spawn(move || {
+        // Wait longer than HEADER_TIMEOUT (2 s) before sending the body within the 5 s request deadline.
+        thread::sleep(Duration::from_millis(2_200));
+        client.write_all(payload).unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        resp
+    });
+    http::handle(server, Instant::now() + Duration::from_secs(5), |req| {
+        let body = req.read_body()?.unwrap();
+        assert_eq!(body, payload);
+        Ok((200, json!({"accepted": true})))
+    });
+    let response = sender.join().unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 "));
+}
+
+#[test]
+fn idempotent_replay_skips_in_lock_freshness_rpc() {
+    let (dir, s) = setup();
+    let n = node(&s, 2);
+    let d = start(&mut serve(dir.path(), &n.url));
+    let before_first = n.requests.load(Ordering::SeqCst);
+    let first = d.request("verify", PRIMARY_TOKEN, body(&game()), 200);
+    let first_calls = n.requests.load(Ordering::SeqCst) - before_first;
+    // Initial sign: 4 snapshot calls + 1 locked freshness tip query = 5 node RPCs.
+    assert_eq!(first_calls, 5);
+    let before_replay = n.requests.load(Ordering::SeqCst);
+    let replay = d.request("verify", NEXT_TOKEN, body(&game()), 200);
+    assert_eq!(replay, first);
+    let replay_calls = n.requests.load(Ordering::SeqCst) - before_replay;
+    // Replay: 4 snapshot calls only (in-lock freshness tip query skipped).
+    assert_eq!(replay_calls, 4);
 }
 
 #[test]
@@ -657,24 +756,27 @@ fn daemon_startup_recovers_valid_pending_reservation_and_rejects_tampered_one() 
     .settle_message(Outcome::WhiteWin);
 
     let pending_path = dir.path().join("journal.pending.json");
-    let valid_pending = json!({
-        "version": 1,
-        "referee_pk": s.status.referee_pk,
-        "sequence": 1,
-        "contract_id": s.status.contract_id,
-        "match_id": hex::encode(s.match_id),
-        "domain": "DUSKCHESS_ESCROW_V1",
-        "outcome": "WhiteWin",
-        "game_hash": hex::encode(hash),
-        "message": hex::encode(&msg),
-    });
+    let mut key_bytes = [0u8; 32];
+    key_bytes[0] = 5;
+    let valid_pending = authenticated_pending_json(
+        key_bytes,
+        s.status.referee_pk,
+        1,
+        s.status.contract_id,
+        s.match_id,
+        "DUSKCHESS_ESCROW_V1",
+        Some(Outcome::WhiteWin),
+        hash,
+        &msg,
+    );
     fs::write(&pending_path, serde_json::to_vec(&valid_pending).unwrap()).unwrap();
 
-    // Daemon startup rolls the pending reservation forward before serving /v1/status.
+    // Daemon startup validates pending, verifies node/key/contract, then rolls pending forward before serving /v1/status.
     let d = start(&mut serve(dir.path(), &n.url));
     assert!(!pending_path.exists());
     let status = d.status();
     assert_eq!(status["journalEntries"], 1);
+    assert_eq!(status["journalHead"].as_str().unwrap().len(), 64);
 
     // Exact retry via /v1/settle succeeds idempotently; conflicting outcome is rejected.
     let mut ok_req = body(&bytes);
@@ -687,14 +789,99 @@ fn daemon_startup_recovers_valid_pending_reservation_and_rejects_tampered_one() 
     d.request("settle", PRIMARY_TOKEN, bad_req, 400);
     drop(d);
 
-    // A tampered pending reservation still fails daemon startup closed before touching any node.
-    let mut tampered = valid_pending;
+    // A tampered sequence or forged MAC pending reservation fails daemon startup closed before touching any node.
+    let mut tampered = valid_pending.clone();
     tampered["sequence"] = json!(99);
     fs::write(&pending_path, serde_json::to_vec(&tampered).unwrap()).unwrap();
     let before = n.requests.load(Ordering::SeqCst);
+    failure(&mut serve(dir.path(), &n.url), "mac mismatch");
+    assert_eq!(n.requests.load(Ordering::SeqCst), before);
+
+    // A pending reservation signed for another contract_id also fails daemon startup before touching any node.
+    let other_contract = dusk_core::abi::ContractId::from([0xaa; 32]);
+    let other_msg = AttestationFields {
+        chain_id: 2,
+        contract_id: &other_contract,
+        match_id: &s.match_id,
+        white: &s.record.white,
+        black: &s.record.black,
+        stake_per_player: s.record.stake_lux,
+        game_hash: &hash,
+    }
+    .settle_message(Outcome::WhiteWin);
+    let wrong_contract = authenticated_pending_json(
+        key_bytes,
+        s.status.referee_pk,
+        2,
+        other_contract,
+        s.match_id,
+        "DUSKCHESS_ESCROW_V1",
+        Some(Outcome::WhiteWin),
+        hash,
+        &other_msg,
+    );
+    fs::write(&pending_path, serde_json::to_vec(&wrong_contract).unwrap()).unwrap();
+    let before_wrong = n.requests.load(Ordering::SeqCst);
     failure(
         &mut serve(dir.path(), &n.url),
-        "pending reservation sequence mismatch",
+        "contract_id differs from configured contract",
     );
-    assert_eq!(n.requests.load(Ordering::SeqCst), before);
+    assert_eq!(n.requests.load(Ordering::SeqCst), before_wrong);
+}
+
+#[test]
+fn runtime_pending_reservation_recovers_on_signer_status_and_unblocks_signing_without_restart() {
+    let (dir, s) = setup();
+    let n = node(&s, 2);
+    let d = start(serve(dir.path(), &n.url).env(STATUS, STATUS_TOKEN));
+    let initial = d.status();
+    assert_eq!(initial["journalEntries"], 0);
+
+    // Simulate a post-reservation main-journal commit failure leaving an authenticated .pending.json
+    // on disk while the daemon stays running.
+    let bytes = game();
+    let hash = game_hash(&bytes);
+    let verify_msg = AttestationFields {
+        chain_id: 2,
+        contract_id: &s.status.contract_id,
+        match_id: &s.match_id,
+        white: &s.record.white,
+        black: &s.record.black,
+        stake_per_player: s.record.stake_lux,
+        game_hash: &hash,
+    }
+    .verification_message();
+    let mut key_bytes = [0u8; 32];
+    key_bytes[0] = 5;
+    let pending_path = dir.path().join("journal.pending.json");
+    let pending = authenticated_pending_json(
+        key_bytes,
+        s.status.referee_pk,
+        1,
+        s.status.contract_id,
+        s.match_id,
+        "DUSKCHESS_VERIFY_V1",
+        None,
+        hash,
+        &verify_msg,
+    );
+    fs::write(&pending_path, serde_json::to_vec(&pending).unwrap()).unwrap();
+
+    // Status-only token stays strictly read-only and never signs or modifies the journal.
+    d.request("status", STATUS_TOKEN, Value::Null, 400);
+    assert!(pending_path.exists());
+
+    // Signer-role /v1/status (as called by game-server before signing) reconciles the pending
+    // reservation automatically without restarting the daemon and returns 200 with updated head.
+    let recovered = d.request("status", PRIMARY_TOKEN, Value::Null, 200);
+    assert!(!pending_path.exists());
+    assert_eq!(recovered["journalEntries"], 1);
+    assert_ne!(recovered["journalHead"], initial["journalHead"]);
+
+    // Subsequent settlement on the running daemon succeeds without restart.
+    let mut settle_req = body(&bytes);
+    settle_req["outcome"] = json!("WhiteWin");
+    let settled = d.request("settle", PRIMARY_TOKEN, settle_req, 200);
+    assert_eq!(settled["gameHash"], hex::encode(hash));
+    assert_eq!(d.status()["journalEntries"], 2);
 }

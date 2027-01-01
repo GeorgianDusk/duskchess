@@ -280,7 +280,18 @@ For private stakes, install only public age recipients in `/etc/duskchess/backup
 
 `duskchess-backup.timer` runs [nightly-backup.sh](nightly-backup.sh) at 03:30 UTC. It stops the game and then the signer for a few seconds, calls `backup.sh` and restarts what was running. It does not drain games, funding or signing first, so take the backup before a release by hand as described below. Until `backup-recipients.txt` exists it fails without interrupting anything, and `systemctl --failed` shows it. It never copies anything off the server and never deletes old snapshots. Both stay your job.
 
-1. Pause funding, drain games and signing, record authenticated status and chain height, then stop the game followed by the signer. Fence other writers. Run `sudo bash deploy/vps/backup.sh`. It checks both services are inactive, locks the journal and encrypts the PostgreSQL dump and journal under `/var/backups/duskchess`. Ignore incomplete `.partial-*` directories. On failure inspect the cause before resuming.
+1. Pause funding, drain games and signing, record authenticated status and chain height, then stop the game followed by the signer. Fence other writers. Run `sudo bash deploy/vps/backup.sh`. It checks both services are inactive, locks the journal, refuses if an uncommitted WAL file (`/var/lib/duskchess-signer/referee.journal.json.pending.json`) exists, and encrypts the PostgreSQL dump and journal under `/var/backups/duskchess`. Ignore incomplete `.partial-*` directories. On failure inspect the cause before resuming.
+
+**Signer WAL recovery & migration note:** Before any signature is generated, `duskchess-referee-signer` persists an HMAC-authenticated write-ahead file next to the journal (`referee.journal.json.pending.json`). On normal startup or during signer-authenticated `/v1/status` and signing calls, the daemon reconciles any valid pending file automatically; if `backup.sh` refuses a backup or before migrating/downgrading the signer volume, reconcile offline as `duskchess-signer` with the explicit production journal path (the CLI defaults to `referee.key.journal.json`, not `referee.journal.json`):
+
+```sh
+sudo -u duskchess-signer env DUSKCHESS_REFEREE_KEY_FILE=/var/lib/duskchess-signer/referee.key \
+  /usr/local/bin/duskchess-referee-signer recover \
+  --journal /var/lib/duskchess-signer/referee.journal.json \
+  --contract-id "$ESCROW_CONTRACT_ID"
+```
+
+Verify ownership (`duskchess-signer:duskchess-signer`, mode `0600`) and confirm `referee.journal.json.pending.json` is absent before copying or backing up the journal. When migrating a live host, check for and reconcile any `.pending.json` sibling before transferring `referee.key` and `referee.journal.json`.
 2. Copy the completed timestamped directory off-host, preserve its checksums in an authenticated backup store and verify them there. Start only the original signer, verify its status, then start the game. Confirm jobs resume.
 3. Drill on a disconnected replacement with PostgreSQL 17, the same database role, an empty `duskchess_restore` database owned by that role and a private encrypted working directory. From a verified copy of the snapshot run the following in Bash with `AGE_IDENTITY` pointing at the offline identity.
 

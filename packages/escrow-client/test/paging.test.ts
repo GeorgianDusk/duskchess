@@ -1,6 +1,6 @@
 /** P1-D3: every match with funds is found, however many records the contract holds. */
 import { describe, expect, it } from "vitest";
-import { openEscrow } from "#escrow";
+import { openEscrow } from "#index";
 import { decodeFundsPage, FIRST_CURSOR, MAX_FUNDS_PAGES, readAllPages, type FundsPage } from "#pages";
 import type { MatchRecord } from "#records";
 import { loadRecoverable } from "#recovery";

@@ -43,6 +43,9 @@ enum Command {
         /// Allow creating a missing journal if a crash occurred on the very first --init-journal sign.
         #[arg(long)]
         init_journal: bool,
+        /// Optional 64-hex contract ID that the pending reservation must match.
+        #[arg(long, value_parser = parse_hex32, value_name = "64-hex")]
+        contract_id: Option<[u8; 32]>,
     },
 }
 
@@ -69,18 +72,29 @@ struct SignArgs {
     #[arg(long)]
     init_journal: bool,
     /// Offline testing only. Never use a fixture for live signing.
+    #[cfg(any(debug_assertions, feature = "offline-fixture"))]
     #[arg(long, required_unless_present = "node_url", conflicts_with_all = ["node_url", "contract_id"])]
     unsafe_offline_fixture: Option<PathBuf>,
     /// HTTPS node URL. HTTP is allowed only on localhost, 127.0.0.1 or [::1].
+    #[cfg(any(debug_assertions, feature = "offline-fixture"))]
     #[arg(long, requires = "contract_id")]
     node_url: Option<String>,
+    #[cfg(any(debug_assertions, feature = "offline-fixture"))]
     #[arg(long, requires = "node_url", value_parser = parse_hex32, value_name = "64-hex")]
     contract_id: Option<[u8; 32]>,
+    /// HTTPS node URL. HTTP is allowed only on localhost, 127.0.0.1 or [::1].
+    #[cfg(not(any(debug_assertions, feature = "offline-fixture")))]
+    #[arg(long)]
+    node_url: String,
+    #[cfg(not(any(debug_assertions, feature = "offline-fixture")))]
+    #[arg(long, value_parser = parse_hex32, value_name = "64-hex")]
+    contract_id: [u8; 32],
 }
 
 impl SignArgs {
     fn sign(self, outcome: Option<Outcome>) -> Result<String> {
         let referee = Referee::from_env()?;
+        #[cfg(any(debug_assertions, feature = "offline-fixture"))]
         let snapshot = match (self.unsafe_offline_fixture, self.node_url, self.contract_id) {
             (Some(path), None, None) => Snapshot::from_fixture(&path)?,
             (None, Some(url), Some(id)) => Snapshot::from_node(&url, id, self.match_id)?,
@@ -88,6 +102,8 @@ impl SignArgs {
                 "choose --unsafe-offline-fixture or both --node-url and --contract-id"
             ),
         };
+        #[cfg(not(any(debug_assertions, feature = "offline-fixture")))]
+        let snapshot = Snapshot::from_node(&self.node_url, self.contract_id, self.match_id)?;
         referee.sign(
             &snapshot,
             self.match_id,
@@ -109,9 +125,13 @@ fn main() -> Result<()> {
         Command::Recover {
             journal,
             init_journal,
+            contract_id,
         } => {
-            let recovered =
-                Referee::from_env()?.recover_pending(journal.as_deref(), init_journal)?;
+            let recovered = Referee::from_env()?.recover_pending(
+                journal.as_deref(),
+                init_journal,
+                contract_id,
+            )?;
             if recovered {
                 "recovered".to_owned()
             } else {

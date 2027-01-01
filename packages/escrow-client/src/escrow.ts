@@ -1,5 +1,5 @@
 /**
- * The escrow client: pinned driver, exact values, `dusk:2` only.
+ * The escrow client: pinned driver, exact values, one configured chain only.
  *
  * Every write runs the same path: check the node's chain, read the match, the status and the tip,
  * refuse what would fail, then ask the wallet with the account and chain pinned.
@@ -48,9 +48,11 @@ export type SubmitResult =
 
 export type EscrowClient = Readonly<{
   entry: ContractEntry;
+  /** What `submit` uses. Pass it to `evaluateAction` and `recoveryCommand`, so that a button or command never disagrees. */
+  config: ResolvedEscrowClientConfig;
   nodeUrl: string;
   node: DuskNode;
-  /** Throws unless the node is on chain 2 right now. */
+  /** Throws unless the node is on the configured chain right now. */
   checkNode(): Promise<NodeFacts>;
   readHeight(): Promise<bigint>;
   readBalance(account: string): Promise<bigint>;
@@ -117,14 +119,16 @@ function displayFields(action: EscrowAction, cfg: ResolvedEscrowClientConfig): {
 /** The most `matches_with_funds` ever returns. A full list may be missing some. */
 const UNPAGED_LIMIT = 500;
 
-/** The client over ready-made parts. The app uses `openEscrow`, which adds the driver pin. */
-export function createEscrowClient(parts: {
+export type EscrowClientParts = Readonly<{
   entry: ContractEntry;
   node: DuskNode;
   contract: DuskContract;
   wallet: DuskWallet | null;
-  config?: EscrowClientConfig;
-}): EscrowClient {
+  config: EscrowClientConfig;
+}>;
+
+/** The client over ready-made parts. The app uses `openEscrow`, which adds the driver pin. */
+export function createEscrowClient(parts: EscrowClientParts): EscrowClient {
   const { entry, node, contract, wallet } = parts;
   const cfg = resolveClientConfig(parts.config);
 
@@ -214,9 +218,7 @@ export function createEscrowClient(parts: {
         height,
         account,
         balanceLux,
-        gasLimit: cfg.gasLimit,
-        gasPrice: cfg.gasPrice,
-        deadlineSafetyBufferBlocks: cfg.deadlineSafetyBufferBlocks,
+        config: cfg,
       });
       if (!verdict.ok) return refuse(verdict.reason);
     } catch (error) {
@@ -254,6 +256,7 @@ export function createEscrowClient(parts: {
 
   return Object.freeze({
     entry,
+    config: cfg,
     nodeUrl: node.url,
     node,
     checkNode,
@@ -281,17 +284,19 @@ export function createEscrowClient(parts: {
   });
 }
 
-/**
- * Opens one escrow of the registry. Refuses before any request if either ID is missing or malformed,
- * and the SDK hashes the driver against the pin before running it.
- */
-export function openEscrow(options: {
+export type OpenEscrowOptions = Readonly<{
   entry: ContractEntry;
   nodeUrl: string;
   wallet: DuskWallet;
   fetch?: typeof fetch;
-  config?: EscrowClientConfig;
-}): EscrowClient {
+  config: EscrowClientConfig;
+}>;
+
+/**
+ * Opens one escrow of the registry. Refuses before any request if either ID is missing or malformed,
+ * and the SDK hashes the driver against the pin before running it.
+ */
+export function openEscrow(options: OpenEscrowOptions): EscrowClient {
   const { entry, nodeUrl, wallet, config } = options;
   const cfg = resolveClientConfig(config);
   const contractId = parseHex64(entry.contractId);
@@ -312,6 +317,6 @@ export function openEscrow(options: {
     node: createDuskNode({ url: nodeUrl, ...custom }),
     contract: app.contract("escrow"),
     wallet,
-    ...(config ? { config } : {}),
+    config,
   });
 }

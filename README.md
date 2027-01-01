@@ -69,12 +69,12 @@ pnpm verify
 pnpm build:web
 ```
 
-`pnpm verify` runs backend and web typechecks, their tests and the offline release gates. Run `pnpm test:e2e` for the [two-browser suite](tests/e2e/README.md). [CI](.github/workflows/ci.yml) also checks the escrow client, wallet harness and four Rust crates. To run the Rust checks locally, use Rust 1.94.0 with rustfmt and Clippy.
+`pnpm verify` runs backend and web typechecks, their tests and the offline release gates. Run `pnpm test:e2e` for the [two-browser suite](tests/e2e/README.md). [CI](.github/workflows/ci.yml) also checks the escrow client, wallet harness, the four active Phase 1 Rust crates and the experimental V2 [`crates/escrow-1v1/`](crates/escrow-1v1/) workspace. V2 is a reusable 1v1 escrow. It is unaudited, undeployed and not used by any Dusk.Chess match. To run the Rust checks locally, use Rust 1.94.0 with rustfmt and Clippy.
 
 ```bash
 (
   set -e
-  for crate in escrow-types game-record referee-signer chain-helper; do
+  for crate in escrow-types game-record referee-signer chain-helper escrow-1v1; do
     manifest="crates/$crate/Cargo.toml"
     cargo fmt --manifest-path "$manifest" --check
     cargo clippy --manifest-path "$manifest" --locked --all-targets -- -D warnings
@@ -82,6 +82,8 @@ pnpm build:web
   done
 )
 ```
+
+The V2 contract's WASM and VM tests also need the `wasm32-unknown-unknown` target and `wasm-opt`. The `escrow-1v1-contract` job in CI lists the commands.
 
 Stop the disposable database with `docker stop duskchess-db` when finished. Its data is discarded.
 

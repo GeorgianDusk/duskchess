@@ -4,7 +4,7 @@
  * No server, account system or referee is involved. A test in `apps/web` fails if this package or the
  * recovery page ever imports server code or names another host.
  */
-import { BLOCK_SECONDS, DEFAULT_GAS_LIMIT } from "#config";
+import { BLOCK_SECONDS, DEFAULT_GAS_LIMIT, DUSK_TESTNET_CHAIN, type ResolvedEscrowClientConfig } from "#config";
 import type { FundsList } from "#pages";
 import { creatorOf, expiryHeight, heldFor, isPayable, type MatchRecord } from "#records";
 import { formatDusk, parseAccount, parseBytes32Hex, toU64, ValueError } from "#values";
@@ -144,20 +144,26 @@ export function recoveryCommand(input: {
   /** Hex from `encodeHex`. Required for `claim_for` and ignored otherwise. */
   encodedArgs?: string | null;
   /**
-   * CLI `--network` profile for `rusk-wallet`. Omit for `"testnet"`; pass `null` for
-   * stock `rusk-wallet`'s unnamed mainnet default (omits `--network`).
+   * The client this command stands in for. Pass `client.config`, so that the command uses the same network and gas limit
+   * as the wallet button. Without it the command is for Dusk Testnet with the default gas limit.
+   */
+  config?: Pick<ResolvedEscrowClientConfig, "chain" | "gasLimit">;
+  /**
+   * CLI `--network` profile for `rusk-wallet`, which wins over `config.chain.walletNetwork`. `null` is stock
+   * `rusk-wallet`'s unnamed mainnet default (omits `--network`).
    */
   network?: string | null;
-  /** CLI `--gas-limit` override (default `DEFAULT_GAS_LIMIT`). */
+  /** CLI `--gas-limit`, which wins over `config.gasLimit`. */
   gasLimit?: bigint;
 }): string {
   const contractId = parseBytes32Hex(input.contractId, "The contract ID");
   const address = input.address === null ? ADDRESS_PLACEHOLDER : parseAccount(input.address);
-  const network = input.network === undefined ? "testnet" : input.network;
+  // Null is an answer here (mainnet), so only a missing value falls through.
+  const network = input.network === undefined ? (input.config?.chain ?? DUSK_TESTNET_CHAIN).walletNetwork : input.network;
   if (network !== null && !/^[a-z0-9-]+$/.test(network)) {
     throw new ValueError("The network name is not valid.");
   }
-  const gasLimit = toU64(input.gasLimit ?? DEFAULT_GAS_LIMIT, "The gas limit");
+  const gasLimit = toU64(input.gasLimit ?? input.config?.gasLimit ?? DEFAULT_GAS_LIMIT, "The gas limit");
   if (gasLimit === 0n) throw new ValueError("The gas limit must be more than zero.");
   let fnArgs = parseBytes32Hex(input.matchId, "The match ID");
   if (input.fnName === "claim_for") {
@@ -202,16 +208,11 @@ export type RecoverableMatches = Readonly<{
   nextCursor: string | null;
 }>;
 
-/** Every match holding this account's money, or those behind `after`. One unreadable match doesn't hide the others. */
-export async function loadRecoverable(
-  escrow: {
-    matchesWithFunds(account: string, after?: string): Promise<FundsList>;
-    readMatch(matchId: string): Promise<MatchRecord | null>;
-  },
-  account: string,
-  after?: string
-): Promise<RecoverableMatches> {
-  const { ids, truncated, nextCursor } = await escrow.matchesWithFunds(account, after);
+/** Reads each match ID in bounded parallel batches. One unreadable match doesn't hide the others. */
+export async function readRecoverableMatches(
+  escrow: { readMatch(matchId: string): Promise<MatchRecord | null> },
+  ids: readonly string[]
+): Promise<RecoverableMatch[]> {
   const found: RecoverableMatch[] = [];
   const BATCH = 6;
   for (let i = 0; i < ids.length; i += BATCH) {
@@ -227,5 +228,19 @@ export async function loadRecoverable(
       ))
     );
   }
-  return { matches: found, truncated, nextCursor };
+  return found;
+}
+
+/** Every match holding this account's money, or those behind `after`. One unreadable match doesn't hide the others. */
+export async function loadRecoverable(
+  escrow: {
+    matchesWithFunds(account: string, after?: string): Promise<FundsList>;
+    readMatch(matchId: string): Promise<MatchRecord | null>;
+  },
+  account: string,
+  after?: string
+): Promise<RecoverableMatches> {
+  const { ids, truncated, nextCursor } = await escrow.matchesWithFunds(account, after);
+  const matches = await readRecoverableMatches(escrow, ids);
+  return { matches, truncated, nextCursor };
 }

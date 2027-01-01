@@ -4,12 +4,12 @@ import { createDuskWallet } from "@dusk-network/connect";
 import { buildRegistry, DEFAULT_NODE_URL, MAX_FUNDS_PAGES, PHASE0_CONTRACT_ID } from "@duskchess/escrow-client";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chainFetch, ORIGIN, type FakeChain } from "../../../packages/escrow-client/test/chain.ts";
+import { ORIGIN, type FakeChain } from "../../../packages/escrow-client/test/chain.ts";
 import { BLACK, CONTRACT, CREATED, fakeWallet, GAME_HASH, MATCH_ID, OUTSIDER, record, SALT, STATUS, TX_HASH, WHITE } from "../../../packages/escrow-client/test/fixtures.ts";
 import { ChainProvider } from "../src/chain/context";
 import { DISCLAIMER } from "../src/components/Frame";
 import { RecoverApp } from "../src/RecoverApp";
-import { button, cleanUp, click, hasButton, REGISTRY, settle, show, submit, text, type, until } from "./render";
+import { button, cleanUp, click, hasButton, heldFetch, pollNow, REGISTRY, settle, show, submit, text, type, until, type Hold } from "./render";
 
 afterEach(cleanUp);
 
@@ -41,17 +41,12 @@ const world = (change: Partial<FakeChain> = {}): FakeChain => ({
 type Options = {
   wallet?: ReturnType<typeof fakeWallet>;
   registry?: typeof REGISTRY;
-  /** Requests that go out and wait for this before they are answered. */
-  hold?: (url: URL) => Promise<void> | undefined;
+  hold?: Hold;
 };
 
 async function open(chain = world(), options: Options = {}) {
   const { wallet = fakeWallet(), registry = REGISTRY, hold } = options;
-  const answer = await chainFetch(chain);
-  const held: typeof fetch = async (input, init) => {
-    await hold?.(new URL(input instanceof Request ? input.url : String(input), ORIGIN));
-    return answer(input, init);
-  };
+  const held = await heldFetch(chain, hold);
   const socket = vi.fn(() => {
     throw new Error("the recovery page must not open a socket");
   });
@@ -65,8 +60,6 @@ async function open(chain = world(), options: Options = {}) {
 }
 const section = (label: string): HTMLElement => document.querySelector<HTMLElement>(`section[aria-label="${label}"]`)!;
 const cards = (label: string): HTMLElement[] => [...(section(label)?.querySelectorAll<HTMLElement>(".recover-card") ?? [])];
-/** The page asks the node again as soon as someone comes back to it. */
-const pollNow = (): Promise<void> => act(async () => void document.dispatchEvent(new Event("visibilitychange")));
 const calls = (chain: FakeChain, contract: string, fn: string): number =>
   chain.requests.filter((url) => url.pathname === `/on/contracts:${contract}/${fn}`).length;
 
@@ -330,7 +323,7 @@ describe("the page for someone who only wants their money back", () => {
     expect([advanced.open, text(advanced.querySelector("summary"))]).toEqual([false, "Advanced"]);
     expect([...advanced.querySelectorAll("h2")].map(text)).toEqual(["Can't find your match?", "Connection", "Contracts"]);
     expect(text(advanced)).toContain("This page works even when Dusk.Chess is offline.");
-    expect(text(advanced)).toContain("Copy the match ID from Match details or Verified on the game page.");
+    expect(text(advanced.querySelector("form .hint"))).toBe("Copy the match ID from the game page. Open Match details, or the Verified or Checked locally button after the game.");
     expect(text(advanced)).toMatch(/Connected · version \S+/);
     // It comes last, after every list.
     expect(advanced.nextElementSibling).toBeNull();
@@ -420,7 +413,7 @@ it("hides buttons and commands as soon as the records may be old", async () => {
 it("acts on no record from a later block than the chain's, and turns itself back on once it was read again", async () => {
   let release = (): void => {};
   let gate: Promise<void> | undefined;
-  const { chain } = await open(world(), { hold: (url) => (url.pathname.includes("/on/contracts:") && url.pathname.includes("matches_with_funds") ? gate : undefined) });
+  const { chain } = await open(world(), { hold: (url) => (url.pathname.endsWith("/get_match") ? gate : undefined) });
   await until(() => cards(OLDER).length === 2 && text().includes("block 1060"));
   gate = new Promise((resolve) => (release = resolve));
   // Another node behind the same address, or a block that was taken back.
@@ -436,6 +429,232 @@ it("acts on no record from a later block than the chain's, and turns itself back
   release();
   await until(() => !button("Claim", phase0).disabled);
   expect(text(phase0)).not.toContain("Updating…");
+});
+
+describe("a search that takes longer than many blocks", () => {
+  /** `world()` has nine matches and looks at two for each page, so one whole search of the new contract takes five pages. */
+  const SEARCH = 5;
+  /** Only the new contract. Each page of a search waits here while the gate is shut, and is counted either way. */
+  const slow = async (chain = world()) => {
+    const pages = { asked: 0, gate: undefined as Promise<void> | undefined, open: (): void => {} };
+    const shut = (): void => void (pages.gate = new Promise((resolve) => (pages.open = () => ((pages.gate = undefined), resolve()))));
+    shut();
+    await open(chain, {
+      registry: { ...REGISTRY, contracts: REGISTRY.contracts.slice(0, 1) },
+      hold: (url) => (url.pathname.endsWith("/matches_with_funds_page") ? (pages.asked++, pages.gate) : undefined),
+    });
+    await until(() => pages.asked === 1 && text().includes(`block ${chain.height}`));
+    return { chain, pages, shut, release: () => act(async () => pages.open()) };
+  };
+  /** The next blocks, one look at the chain for each. */
+  const advance = async (chain: FakeChain, blocks: number): Promise<void> => {
+    for (let i = 0; i < blocks; i++) {
+      chain.height++;
+      await pollNow();
+      await until(() => text().includes(`block ${chain.height}`));
+    }
+    await settle();
+  };
+  const claimable = (): boolean[] => cards(CURRENT).map((card) => !button("Claim", card).disabled);
+  const expectFresh = (count: number): void => {
+    expect(claimable()).toEqual(Array.from({ length: count }, () => true));
+    expect(text(section(CURRENT))).not.toMatch(/out of date|Updating…|Couldn't/);
+    expect(text(cards(CURRENT)[0])).toContain("rusk-wallet --network");
+  };
+
+  it("gives a fresh list although ten blocks pass before its end, and no block starts another search", async () => {
+    const { chain, pages, release } = await slow();
+    await advance(chain, 10);
+    expect(text(section(CURRENT))).toContain("Checking your matches…");
+    await release();
+    await until(() => cards(CURRENT).length === 3);
+    expectFresh(3);
+    const reads = calls(chain, CONTRACT, "get_match");
+    await advance(chain, 10);
+    expectFresh(3);
+    // Only the three matches were read again, each time together. The other six and the pages were left alone.
+    const again = calls(chain, CONTRACT, "get_match") - reads;
+    expect([again > 0, again % 3]).toEqual([true, 0]);
+    expect(pages.asked).toBe(SEARCH);
+  });
+
+  it("keeps the list fresh while it is searched again, and asking once more loses nothing", async () => {
+    const { chain, pages, shut, release } = await slow();
+    await release();
+    await until(() => cards(CURRENT).length === 3);
+    await settle();
+    expect(pages.asked).toBe(SEARCH);
+
+    shut();
+    await click(button("Find my matches"));
+    await until(() => pages.asked === SEARCH + 1);
+    await advance(chain, 10);
+    expectFresh(3);
+    for (let i = 0; i < 3; i++) await click(button("Find my matches"));
+    await advance(chain, 2);
+    expectFresh(3);
+    // The one search is still under way. Nobody threw it away or started another beside it.
+    expect(pages.asked).toBe(SEARCH + 1);
+
+    chain.escrows[CONTRACT]!.matches[id(10)] = expired;
+    await release();
+    await until(() => cards(CURRENT).length === 4);
+    // It goes on to its end, and one more follows for everyone who asked meanwhile.
+    await until(() => pages.asked === 3 * SEARCH);
+    await advance(chain, 3);
+    expect(pages.asked).toBe(3 * SEARCH);
+    expectFresh(4);
+  });
+
+  it("drops a match that was paid out at the next block, without a search", async () => {
+    const { chain, pages, release } = await slow();
+    await release();
+    await until(() => cards(CURRENT).length === 3);
+    chain.escrows[CONTRACT]!.matches[id(6)] = record({ state: "Claimed", resolution: "Expired", white_lux: 0, black_lux: 0 });
+    await advance(chain, 1);
+    await until(() => cards(CURRENT).length === 2);
+    expect(section(CURRENT).innerHTML).not.toContain(id(6));
+    expectFresh(2);
+    expect(pages.asked).toBe(SEARCH);
+  });
+
+  it("searches once for another address, and not at all for one match ID", async () => {
+    const { pages, release } = await slow();
+    await release();
+    await until(() => cards(CURRENT).length === 3);
+    const input = document.querySelector<HTMLInputElement>("main form input")!;
+    await type(input, OUTSIDER);
+    await submit(input.closest("form"));
+    await until(() => cards(CURRENT).length === 6);
+    await settle();
+    expect(pages.asked).toBe(2 * SEARCH);
+    const area = await lookUpId(id(1));
+    await until(() => area.querySelectorAll(".recover-card").length === 1);
+    await settle();
+    expect(pages.asked).toBe(2 * SEARCH);
+  });
+
+  it("searches once more when a transaction has ended", async () => {
+    const { chain, pages, release } = await slow();
+    await release();
+    await until(() => cards(CURRENT).length === 3);
+    chain.receipts = { [TX_HASH]: { blockHeight: 1_060, err: null, callData: { contractId: CONTRACT, fnName: "claim", data: id(1) } } };
+    chain.finalized = 1_060;
+    await click(button("Claim", cards(CURRENT)[0]));
+    chain.escrows[CONTRACT]!.matches[id(1)] = record({ state: "Claimed", resolution: "Expired", white_lux: 0, black_lux: 0 });
+    await until(() => text(document.querySelector(".tx .badge")) === "Done");
+    await until(() => pages.asked === 2 * SEARCH && cards(CURRENT).length === 2);
+    await settle();
+    expect(pages.asked).toBe(2 * SEARCH);
+  });
+
+  it("leaves what it found before usable when a new search fails, and Refresh gets it going again", async () => {
+    const { chain, pages, release } = await slow();
+    await release();
+    await until(() => cards(CURRENT).length === 3);
+    pages.gate = Promise.reject(new Error("the connection was reset"));
+    pages.gate.catch(() => {});
+    await click(button("Find my matches"));
+    const phase1 = section(CURRENT);
+    await until(() => text(phase1).includes("Couldn't look for other matches.You can still claim the ones below. Refresh to look again."));
+    await advance(chain, 10);
+    expect(claimable()).toEqual([true, true, true]);
+    expect(text(phase1)).not.toContain("out of date");
+    pages.gate = undefined;
+    await click(button("Refresh"));
+    await until(() => !text(phase1).includes("Couldn't look for other matches."));
+    expectFresh(3);
+  });
+
+  it("never calls a list empty after a search that failed", async () => {
+    const chain = world();
+    chain.escrows[CONTRACT]!.matches = {};
+    const { pages, release } = await slow(chain);
+    await release();
+    await until(() => text(section(CURRENT)).includes("Nothing to claim for this wallet."));
+    pages.gate = Promise.reject(new Error("the connection was reset"));
+    pages.gate.catch(() => {});
+    await click(button("Find my matches"));
+    await until(() => text(section(CURRENT)).includes("Couldn't load these matches.You may still have $DUSK to claim. Try again."));
+    expect(text(section(CURRENT))).not.toContain("Nothing to claim");
+    pages.gate = undefined;
+    await click(button("Try again"));
+    await until(() => text(section(CURRENT)).includes("Nothing to claim for this wallet."));
+  });
+
+  it("hides a stale Nothing to claim message while newly discovered matches load", async () => {
+    const chain = world();
+    chain.escrows[CONTRACT]!.matches = {};
+    let holdRecords: Promise<void> | undefined;
+    let releaseRecords = (): void => {};
+    await open(chain, { hold: (url) => (url.pathname.endsWith("/get_match") ? holdRecords : undefined) });
+    await until(() => text(section(CURRENT)).includes("Nothing to claim for this wallet."));
+    chain.escrows[CONTRACT]!.matches[id(1)] = record({ state: "Expired", resolution: "Expired", white_lux: 1_000_000_000 });
+    holdRecords = new Promise((resolve) => (releaseRecords = resolve));
+    await click(button("Find my matches"));
+    await until(() => text(section(CURRENT)).includes("Checking your matches…"));
+    expect(text(section(CURRENT))).not.toContain("Nothing to claim for this wallet.");
+    await act(async () => releaseRecords());
+    await until(() => cards(CURRENT).length === 1);
+  });
+
+  it("keeps later pages mounted when rescanning an empty truncated first page fails", async () => {
+    const chain = world();
+    const other = record({ state: "Expired", resolution: "Expired", white_lux: 0, black_lux: 1_000_000_000 });
+    const p1 = chain.escrows[CONTRACT]!;
+    p1.matches = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [id(i + 1), other]));
+    p1.matches[id(501)] = record({ state: "Expired", resolution: "Expired", white_lux: 1_000_000_000 });
+    const { pages, release } = await slow(chain);
+    await release();
+    await until(() => hasButton("Load more matches"));
+    await click(button("Load more matches", section(CURRENT)));
+    await until(() => cards(CURRENT).length === 1);
+    pages.gate = Promise.reject(new Error("the connection was reset"));
+    pages.gate.catch(() => {});
+    await click(button("Find my matches"));
+    await until(() => text(section(CURRENT)).includes("Couldn't look for other matches."));
+    expect(cards(CURRENT)).toHaveLength(1);
+    expect(button("Claim", cards(CURRENT)[0]).disabled).toBe(false);
+  });
+});
+
+it("gets out of an old list with Refresh, even during a long search, and leaves Advanced closed and last", async () => {
+  let gate: Promise<void> | undefined;
+  const chain = world();
+  await open(chain, { hold: (url) => (url.pathname.includes("matches_with_funds") ? gate : undefined) });
+  await until(() => cards(CURRENT).length === 3 && cards(OLDER).length === 2);
+  const phase1 = section(CURRENT);
+  chain.escrows[CONTRACT]!.statusDown = true;
+  chain.height = 1_061;
+  await pollNow();
+  await until(() => text(phase1).includes("This list may be out of date."));
+  expect(cards(CURRENT).map((card) => button("Claim", card).disabled)).toEqual([true, true, true]);
+  // The contract is back, but a search of it never ends. No new block comes to the rescue either.
+  chain.escrows[CONTRACT]!.statusDown = false;
+  gate = new Promise(() => {});
+  await click(button("Refresh", phase1));
+  await until(() => !text(phase1).includes("This list may be out of date."));
+  expect(cards(CURRENT).map((card) => button("Claim", card).disabled)).toEqual([false, false, false]);
+  expect(text(phase1)).toContain("rusk-wallet --network");
+  const advanced = document.querySelector<HTMLDetailsElement>("details.advanced")!;
+  expect([advanced.open, advanced.nextElementSibling, text(document.querySelector("h1"))]).toEqual([false, null, "Get your $DUSK back"]);
+});
+
+it("is calm about records that got old in the background, because they are being read again", async () => {
+  let gate: Promise<void> | undefined;
+  let release = (): void => {};
+  const { chain } = await open(world(), { hold: (url) => (url.pathname.endsWith("/get_match") ? gate : undefined) });
+  await until(() => cards(CURRENT).length === 3 && text().includes("block 1060"));
+  gate = new Promise((resolve) => (release = resolve));
+  chain.height = 1_200;
+  await pollNow();
+  await until(() => text(section(CURRENT)).includes("Updating…"));
+  expect(text()).not.toContain("out of date");
+  expect(button("Claim", cards(CURRENT)[0]).disabled).toBe(true);
+  expect(text(section(CURRENT))).not.toContain("rusk-wallet --network");
+  await act(async () => release());
+  await until(() => !button("Claim", cards(CURRENT)[0]).disabled);
+  expect(text(section(CURRENT))).not.toContain("Updating…");
 });
 
 it("sends nothing else after a timeout until the transaction was checked again or dismissed", async () => {

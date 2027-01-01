@@ -100,9 +100,12 @@ pub enum EscrowEvent {
     PauseChanged(PauseChanged),
 }
 
-/// Localized host/runtime boundary isolating caller authentication, value transfer,
-/// and referee attestation verification so Account Framework and PQ upgrades swap only
-/// this adapter without touching the escrow state machine.
+/// Host/runtime boundary isolating caller authentication, value transfer, and referee
+/// attestation verification from the core escrow state transitions.
+///
+/// Note: V2 currently embeds 96-byte BLS public keys and 48-byte BLS signatures in its
+/// record, index, and 352-byte attestation types; migrating to Account Framework or
+/// post-quantum signatures will evolve both this adapter and the core key/attestation types.
 pub trait EscrowHost {
     fn chain_id(&self) -> u8;
     fn self_id(&self) -> ContractId;
@@ -163,7 +166,7 @@ impl EscrowCore {
         if args.app_id == [0u8; 32] {
             return Err(EscrowError::InvalidAppId);
         }
-        if canonical_pk_bytes(&args.referee_pk).is_none() {
+        if canonical_pk_bytes(&args.referee_pk).is_none() || !args.referee_pk.is_valid() {
             return Err(EscrowError::InvalidPublicKey);
         }
         let t = args.timing;
@@ -609,6 +612,8 @@ impl EscrowCore {
 
     /// Returns matches where the contract currently holds `> 0 LUX` for `player`
     /// in `O(log(open_entries) + limit)` time via the per-player open-match index.
+    ///
+    /// Passing `limit == 0` defaults to `MAX_PAGE_SIZE` (500); larger values are clamped to 500.
     pub fn open_matches_for(
         &self,
         player: PublicKey,

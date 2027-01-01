@@ -51,14 +51,16 @@ fn cached_count_is_fast_and_rechecks_even_one_changed_message_byte() {
     fs::write(&path, &bytes).unwrap();
     let count = || journal::Journal::count(&path, &pk);
     assert_eq!(count().unwrap(), 200);
+    let checks_before = journal::HISTORY_CHECKS.get();
     let start = Instant::now();
     for _ in 0..5 {
         assert_eq!(count().unwrap(), 200);
     }
     let elapsed = start.elapsed();
     eprintln!("five cached counts of 200 entries took {elapsed:?}");
+    assert_eq!(journal::HISTORY_CHECKS.get(), checks_before);
     assert!(
-        elapsed < Duration::from_millis(100),
+        elapsed < Duration::from_millis(500),
         "five counts took {elapsed:?}"
     );
     assert!(journal::Journal::count(&path, &s.record.white).is_err());
@@ -156,6 +158,20 @@ fn ambiguous_or_unknown_journal_domains_fail_closed() {
 }
 
 #[test]
+fn freshness_cannot_renew_an_expired_snapshot_deadline() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("decisions.json");
+    let (signer, mut s) = setup(&path);
+    s.rpc_deadline = Some(Instant::now());
+    s.nodes.push(node::Node::new("http://localhost").unwrap());
+    let err = signer
+        .sign(&s, s.match_id, [0x22; 32], None, None, true)
+        .unwrap_err();
+    assert!(err.to_string().contains("deadline"));
+    assert!(!path.exists());
+}
+
+#[test]
 fn finalized_height_cannot_exceed_tip() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("decisions.json");
@@ -227,6 +243,7 @@ fn journal_durably_reserves_before_signing_and_cleans_up_after_commit() {
         &path,
         false,
         decision,
+        &signer.key,
         &pk,
         &msg,
         || Ok(()),
@@ -268,6 +285,7 @@ fn mid_sign_crash_leaves_reservation_blocks_conflicts_and_resumes_exact_retry() 
         &path,
         false,
         decision.clone(),
+        &signer.key,
         &pk,
         &msg,
         || Ok(()),
@@ -349,6 +367,7 @@ fn mid_sign_crash_leaves_reservation_blocks_conflicts_and_resumes_exact_retry() 
         &path,
         false,
         decision,
+        &signer.key,
         &pk,
         &msg,
         || Ok(()),
@@ -374,7 +393,7 @@ fn recover_pending_rolls_forward_offline_and_unblocks_summary_and_unrelated_matc
     journal::Journal::empty(pk).save(&path, false).unwrap();
 
     // Clean journal is a no-op.
-    assert!(!signer.recover_pending(Some(&path), false).unwrap());
+    assert!(!signer.recover_pending(Some(&path), false, None).unwrap());
 
     // Simulate a crash after writing .pending.json, before journal commit.
     let (decision, msg) =
@@ -383,6 +402,7 @@ fn recover_pending_rolls_forward_offline_and_unblocks_summary_and_unrelated_matc
         &path,
         false,
         decision.clone(),
+        &signer.key,
         &pk,
         &msg,
         || Ok(()),
@@ -395,7 +415,7 @@ fn recover_pending_rolls_forward_offline_and_unblocks_summary_and_unrelated_matc
     // Offline recovery (no node / no deadline margin needed) rolls the reservation forward,
     // syncs the durability barrier, commits to journal, and removes .pending.json.
     let syncs_before = journal::PENDING_SYNC_CALLS.get();
-    assert!(signer.recover_pending(Some(&path), false).unwrap());
+    assert!(signer.recover_pending(Some(&path), false, None).unwrap());
     assert_eq!(journal::PENDING_SYNC_CALLS.get(), syncs_before + 1);
     assert!(!pending.exists());
     assert_eq!(journal::Journal::count(&path, &pk).unwrap(), 1);
@@ -425,18 +445,8 @@ fn post_commit_stale_pending_is_accepted_by_summary_and_cleaned_on_next_write() 
     let (d1, m1) = verify_decision_and_message(&s, s.match_id, [0x22; 32], None);
     let sig1 = journal::record(&path, false, d1.clone(), &signer.key, &pk, &m1, || Ok(())).unwrap();
 
-    // Recreate the exact pending file as if the process crashed after commit, before unlink.
-    let stale = serde_json::json!({
-        "version": 1,
-        "referee_pk": pk,
-        "sequence": 1,
-        "contract_id": d1.contract_id,
-        "match_id": hex::encode(d1.match_id),
-        "domain": d1.domain,
-        "outcome": d1.outcome,
-        "game_hash": hex::encode(d1.game_hash),
-        "message": hex::encode(&m1),
-    });
+    // Recreate the exact authenticated pending file as if the process crashed after commit, before unlink.
+    let stale = journal::test_pending_json(&signer.key, pk, 1, d1.clone(), &m1);
     fs::write(&pending, serde_json::to_vec(&stale).unwrap()).unwrap();
 
     // Read-only summary succeeds because the entry is already committed in the journal.
@@ -457,6 +467,7 @@ fn post_commit_stale_pending_is_accepted_by_summary_and_cleaned_on_next_write() 
         &path,
         false,
         d2,
+        &signer.key,
         &pk,
         &m2,
         || Ok(()),
@@ -506,17 +517,8 @@ fn tampered_or_foreign_pending_reservation_fails_closed() {
 
     // Foreign referee_pk fails closed.
     let (d, m) = verify_decision_and_message(&s, s.match_id, [0x22; 32], None);
-    let foreign = serde_json::json!({
-        "version": 1,
-        "referee_pk": s.record.white,
-        "sequence": 1,
-        "contract_id": d.contract_id,
-        "match_id": hex::encode(d.match_id),
-        "domain": d.domain,
-        "outcome": d.outcome,
-        "game_hash": hex::encode(d.game_hash),
-        "message": hex::encode(&m),
-    });
+    let mut foreign = journal::test_pending_json(&signer.key, pk, 1, d.clone(), &m);
+    foreign["referee_pk"] = serde_json::to_value(s.record.white).unwrap();
     fs::write(&pending, serde_json::to_vec(&foreign).unwrap()).unwrap();
     assert!(
         journal::Journal::summary(&path, &pk)
@@ -525,10 +527,28 @@ fn tampered_or_foreign_pending_reservation_fails_closed() {
             .contains("referee_pk")
     );
     assert!(
-        journal::record(&path, false, d, &signer.key, &pk, &m, || Ok(()))
+        journal::record(&path, false, d.clone(), &signer.key, &pk, &m, || Ok(()))
             .unwrap_err()
             .to_string()
             .contains("referee_pk")
+    );
+
+    // Forged MAC fails closed during recovery and signing.
+    let mut bad_mac = journal::test_pending_json(&signer.key, pk, 1, d.clone(), &m);
+    bad_mac["mac"] = serde_json::json!("00".repeat(32));
+    fs::write(&pending, serde_json::to_vec(&bad_mac).unwrap()).unwrap();
+    assert!(
+        signer
+            .recover_pending(Some(&path), false, None)
+            .unwrap_err()
+            .to_string()
+            .contains("mac mismatch")
+    );
+    assert!(
+        journal::record(&path, false, d, &signer.key, &pk, &m, || Ok(()))
+            .unwrap_err()
+            .to_string()
+            .contains("mac mismatch")
     );
 }
 

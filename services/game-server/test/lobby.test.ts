@@ -3,7 +3,9 @@ import { TERMINATION as T } from "@duskchess/game-record";
 import { inviteView, sessionResponse, type LiveCard } from "@duskchess/protocol";
 import { Chess } from "chess.js";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { Lobby } from "../src/lobby.ts";
+import { seekBy } from "../src/store.ts";
 import WebSocket from "ws";
 import {
   ALICE,
@@ -116,6 +118,59 @@ describe("the seek board", () => {
     await owner.leave();
     await server.clock.advance(20_500);
     await lobby.on("lobby.seek.remove", (d) => d.seekId === seekId);
+  });
+
+  it("cannot evict a new seek after a delayed disconnect lookup and reconnect", async () => {
+    const owner = await server.client();
+    const first = await owner.send("seek.create", CASUAL);
+    await owner.leave();
+    const db = server.db as unknown as { query: (...args: unknown[]) => Promise<unknown> };
+    const { query } = db;
+    let release!: () => void;
+    const delay = new Promise<void>((resolve) => (release = resolve));
+    let held = false;
+    db.query = async (...args) => {
+      if (String(args[0]).includes("WHERE creator_session_id = $1 AND status = 'OPEN' AND NOT pinned")) {
+        held = true;
+        await delay;
+      }
+      return query.apply(server.db, args);
+    };
+    const closing = vi.spyOn(Lobby.prototype, "closeFor");
+    try {
+      await server.clock.advance(20_500);
+      await expect.poll(() => held).toBe(true);
+      db.query = query;
+      await owner.connect();
+      await owner.send("seek.cancel", { seekId: first.seekId });
+      const next = await owner.send("seek.create", CASUAL);
+      release();
+      await Promise.all(closing.mock.results.map((result) => result.value));
+      expect((await seekBy(server.db, { seekId: next.seekId! }))?.status).toBe("OPEN");
+      await owner.send("seek.cancel", { seekId: next.seekId });
+    } finally {
+      db.query = query;
+      closing.mockRestore();
+      release();
+    }
+  });
+
+  it("ignores stale upserts and removals after a reopen or cancellation", async () => {
+    const owner = await server.client();
+    const showing = vi.spyOn(Lobby.prototype, "show");
+    const { seekId } = await owner.send("seek.create", CASUAL);
+    const board = showing.mock.contexts[0] as Lobby;
+    const seek = showing.mock.calls[0]![0];
+    showing.mockRestore();
+    board.remove({ id: seek.id, version: 2 });
+    board.show(seek);
+    expect(board.openSeekOf(seek.creator_session_id)).toBeNull();
+    board.show({ ...seek, version: 4 });
+    board.show({ ...seek, code: "STALE", version: 3 });
+    board.remove({ id: seek.id, version: 3 });
+    expect(board.openSeekOf(seek.creator_session_id)).toEqual({ seekId, code: seek.code });
+    board.remove({ id: seek.id, version: 5 });
+    await owner.send("seek.cancel", { seekId });
   });
 
   it("keeps a guest's table open through a login, unless that account has one already", async () => {
@@ -377,10 +432,11 @@ describe("a socket", () => {
 
   it("is told to slow down, with how long to wait", async () => {
     const retry = async (client: Client, t: string, d: unknown): Promise<number> => {
+      const id = randomUUID();
       const from = client.mark;
-      await client.send(t, d).catch(() => {});
-      const last = client.log.slice(from).findLast((m) => m.t === "error");
-      return last?.d.code === "RATE_LIMITED" ? last.d.retryAfterMs! : 0;
+      await client.send(t, d, id).catch(() => {});
+      const reply = client.log.slice(from).find((m) => m.t === "error" && m.id === id);
+      return reply?.t === "error" && reply.d.code === "RATE_LIMITED" ? reply.d.retryAfterMs! : 0;
     };
     const chatty = await server.client();
     for (let i = 0; i < 30; i++) expect(await retry(chatty, "match.state", { matchId: randomUUID() })).toBe(0);

@@ -6,6 +6,8 @@ edition = "2024"
 [features]
 default = ["chess"]
 chess = ["dep:game-record"]
+# Allow --unsafe-offline-fixture in release builds (always available in debug/test builds).
+offline-fixture = []
 
 [[bin]]
 name = "duskchess-referee-signer"

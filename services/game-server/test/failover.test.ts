@@ -94,6 +94,26 @@ describe("a database that only reads (25006)", () => {
     await server.clock.advance(BEAT);
     expect((await ended(black)).end).toMatchObject({ result: 4, termination: T.SERVER_ABORT });
   }, 40_000);
+
+  it("reports database unhealthy (503) on /healthz even while the standby answers reads", async () => {
+    const okBefore = await fetch(`${server.url}/healthz`);
+    expect(okBefore.status).toBe(200);
+    expect(await okBefore.json()).toMatchObject({ ok: true, database: "ok" });
+
+    const back = standby(server);
+    await server.clock.advance(BEAT);
+    const during = await fetch(`${server.url}/healthz`);
+    expect(during.status).toBe(503);
+    expect(await during.json()).toMatchObject({ ok: false, database: "not answering" });
+
+    back();
+    await server.clock.advance(BEAT);
+    // The test clock starts the write heartbeat, but the PostgreSQL response can still be in flight.
+    await expect.poll(async () => {
+      const after = await fetch(`${server.url}/healthz`);
+      return { status: after.status, health: await after.json() };
+    }).toMatchObject({ status: 200, health: { ok: true, database: "ok" } });
+  }, 30_000);
 });
 
 describe("a move that waits for the database", () => {

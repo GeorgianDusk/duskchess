@@ -81,7 +81,7 @@ export async function storedView(db: Queryable, match: FullMatch, you: Color, is
     firstMoveLeftMs: match.phase === "LIVE" && match.ply < 2 ? FIRST_MOVE_MS : null,
     drawOffer: null,
     opponentOnline: isOnline(opponentOf(you) === "white" ? match.white_session_id : match.black_session_id),
-    pausedByServer: false,
+    pausedByServer: match.phase === "LIVE",
     readyDeadline: checking ? (match.ready_deadline?.getTime() ?? null) : null,
     readyStakeLux: checking && match.kind === "STAKED" ? match.stake_lux : null,
     ready: { white: match.white_ready, black: match.black_ready },

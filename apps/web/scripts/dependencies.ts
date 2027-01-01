@@ -13,7 +13,7 @@ type Manifest = {
   optionalDependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
 };
-export type Package = Readonly<{ name: string; version: string; licence: string; dir: string; workspace: boolean }>;
+export type Package = Readonly<{ name: string; version: string; licence: string; rawLicence?: unknown; dir: string; workspace: boolean }>;
 
 const manifestOf = (dir: string): Manifest => JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as Manifest;
 
@@ -49,6 +49,7 @@ export function resolvePackages(options: { dev: boolean }): Package[] {
       name: manifest.name,
       version: manifest.version,
       licence: licenceOf(manifest),
+      rawLicence: manifest.license ?? manifest.licenses,
       dir,
       workspace: manifest.name.startsWith("@duskchess/"),
     });

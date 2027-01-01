@@ -1,7 +1,8 @@
 /**
  * Application-agnostic constants, policy validation, client configuration, and registry builder.
  *
- * DuskChess-specific defaults (`PHASE0_*`, `PHASE1_*`, `buildRegistry`) live in `#deployments`.
+ * Nothing here names an app. The Dusk.Chess branding lives in `#preset`, and its deployments
+ * (`PHASE0_*`, `PHASE1_*`, `buildRegistry`) live in `#deployments`.
  */
 import type { EscrowFn } from "#actions";
 import { toU64, ValueError } from "#values";
@@ -88,8 +89,10 @@ export type EscrowDisplayConfig = Readonly<{
 }>;
 
 export type EscrowClientConfig = Readonly<{
+  /** Defaults to `DUSK_TESTNET_CHAIN`. */
   chain?: EscrowChainConfig;
-  display?: EscrowDisplayConfig;
+  /** Required: the wallet shows the app's name before every approval, so it is never guessed. */
+  display: EscrowDisplayConfig;
   gasLimit?: bigint;
   gasPrice?: bigint;
   deadlineSafetyBufferBlocks?: bigint;
@@ -111,8 +114,6 @@ export const DUSK_TESTNET_CHAIN: EscrowChainConfig = Object.freeze({
   walletNetwork: "testnet",
 });
 
-export const DEFAULT_APP_NAME = "Dusk.Chess";
-
 export function defaultTitlesForApp(appName: string): Readonly<Record<EscrowFn, string>> {
   return Object.freeze({
     create_match: `Deposit your ${appName} entry`,
@@ -127,8 +128,12 @@ export function defaultTitlesForApp(appName: string): Readonly<Record<EscrowFn, 
   });
 }
 
-export function resolveClientConfig(config?: EscrowClientConfig): ResolvedEscrowClientConfig {
-  const rawChain = config?.chain ?? DUSK_TESTNET_CHAIN;
+export function resolveClientConfig(config: EscrowClientConfig): ResolvedEscrowClientConfig {
+  // Read defensively: a JavaScript caller can leave out what the types require.
+  const given: Partial<EscrowClientConfig> | undefined = config;
+  const appName = given?.display?.appName?.trim();
+  if (!appName) throw new ValueError("The app name must not be empty.");
+  const rawChain = given?.chain ?? DUSK_TESTNET_CHAIN;
   const chainId = rawChain.chainId.trim();
   const networkLabel = rawChain.networkLabel.trim();
   const walletNetwork = rawChain.walletNetwork === null ? null : rawChain.walletNetwork.trim();
@@ -136,14 +141,17 @@ export function resolveClientConfig(config?: EscrowClientConfig): ResolvedEscrow
   if (!Number.isInteger(rawChain.chainNumber) || rawChain.chainNumber < 0 || rawChain.chainNumber > 255) {
     throw new ValueError("The chain number must be an integer between 0 and 255.");
   }
+  // Reads check the number and the Dusk Connect wallet requires canonical `dusk:<chainNumber>` IDs.
+  if (chainId !== `dusk:${rawChain.chainNumber}`) {
+    throw new ValueError(`The chain ID "${chainId}" must be "dusk:${rawChain.chainNumber}" to match chain number ${rawChain.chainNumber}.`);
+  }
   if (!networkLabel) throw new ValueError("The network label must not be empty.");
   if (walletNetwork !== null && !/^[a-z0-9-]+$/.test(walletNetwork)) {
     throw new ValueError("The wallet network name is not valid.");
   }
-  const policy = validatePolicyOverrides(config);
-  const appName = config?.display?.appName?.trim() || DEFAULT_APP_NAME;
+  const policy = validatePolicyOverrides(given);
   const baseTitles = defaultTitlesForApp(appName);
-  const overrides = config?.display?.titles;
+  const overrides = given?.display?.titles;
   let titles = baseTitles;
   if (overrides) {
     const merged: Record<EscrowFn, string> = { ...baseTitles };
@@ -173,20 +181,23 @@ export type ContractEntrySpec = Readonly<{
   active: boolean;
 }>;
 
-/** Validates and freezes an application's pinned escrow deployments (active first, then retired). */
+/**
+ * Validates and freezes an application's pinned escrow deployments (active first, then retired).
+ *
+ * If more than one is marked active, nobody can say which should take new deposits, so none does: `active` is null and
+ * `problems` says why. Every one of them stays listed, because each may still hold someone's money.
+ */
 export function createContractRegistry(entries: readonly ContractEntrySpec[]): ContractRegistry {
   const valid: ContractEntry[] = [];
   const problems: string[] = [];
   const seenIds = new Set<string>();
   const seenContracts = new Set<string>();
-  let active: ContractEntry | null = null;
 
   for (const spec of entries) {
     const id = spec.id.trim();
     const label = spec.label.trim();
     const driverUrl = spec.driverUrl.trim();
     if (!id) { problems.push("A contract entry is missing its id."); continue; }
-    if (seenIds.has(id)) { problems.push(`Duplicate contract entry id "${id}".`); continue; }
     if (!label) { problems.push(`Contract "${id}" is missing its label.`); continue; }
     if (!driverUrl) { problems.push(`Contract "${id}" is missing its driver URL.`); continue; }
     const contractId = parseHex64(spec.contractId);
@@ -199,19 +210,30 @@ export function createContractRegistry(entries: readonly ContractEntrySpec[]): C
     const driverSha256 = parseHex64(spec.driverSha256);
     if (!driverSha256) { problems.push(`Contract "${id}" driver SHA-256 pin must be 64 hex characters.`); continue; }
     if (seenContracts.has(contractId)) { problems.push(`Duplicate contract ID in "${id}".`); continue; }
-    if (spec.active && active !== null) {
-      problems.push(`Multiple active contracts configured ("${active.id}" and "${id}").`);
-      continue;
+    // Keep distinct deployments visible for recovery even if an entry id was reused, and let active-contract validation see them.
+    let entryId = id;
+    if (seenIds.has(entryId)) {
+      problems.push(`Duplicate contract entry id "${id}".`);
+      let candidate = `${id}#${contractId.slice(0, 8)}`;
+      let suffix = 2;
+      while (seenIds.has(candidate)) candidate = `${id}#${contractId.slice(0, 8)}-${suffix++}`;
+      entryId = candidate;
     }
-    seenIds.add(id);
+    seenIds.add(entryId);
     seenContracts.add(contractId);
-    const entry: ContractEntry = Object.freeze({
-      id, label, contractId, driverUrl, driverSha256, supportsPaging: spec.supportsPaging, active: spec.active,
-    });
-    if (entry.active) active = entry;
-    valid.push(entry);
+    valid.push(Object.freeze({
+      id: entryId, label, contractId, driverUrl, driverSha256, supportsPaging: spec.supportsPaging, active: spec.active,
+    }));
   }
 
+  const claimants = valid.filter((e) => e.active);
+  if (claimants.length > 1) {
+    const names = claimants.map((e) => `"${e.id}"`).join(", ");
+    problems.push(`Multiple active contracts configured (${names}). New matches stay off until exactly one is active.`);
+    const contracts = valid.map((e) => (e.active ? Object.freeze({ ...e, active: false }) : e));
+    return Object.freeze({ contracts: Object.freeze(contracts), active: null, problems: Object.freeze(problems) });
+  }
+  const active = claimants[0] ?? null;
   const ordered = active ? [active, ...valid.filter((e) => e !== active)] : valid;
   return Object.freeze({ contracts: Object.freeze(ordered), active, problems: Object.freeze(problems) });
 }

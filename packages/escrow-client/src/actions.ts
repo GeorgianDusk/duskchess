@@ -99,7 +99,12 @@ export type ActionContext = Readonly<{
   account: string;
   /** Left out when it couldn't be read. The wallet checks it again. */
   balanceLux?: bigint | undefined;
-  /** Optional fee/deadline policy overrides for non-default deployments. */
+  /**
+   * The limits of the client that will send this. Pass `client.config`, so that this answer and `submit` agree. Without
+   * it the package defaults apply.
+   */
+  config?: ValidatedPolicy | undefined;
+  /** Single fee/deadline overrides. Each one wins over `config`. */
   gasLimit?: bigint | undefined;
   gasPrice?: bigint | undefined;
   deadlineSafetyBufferBlocks?: bigint | undefined;
@@ -208,7 +213,12 @@ export function evaluateAction(given: EscrowAction, context: ActionContext): Ver
   let policy: ValidatedPolicy;
   try {
     action = canonicalAction(given);
-    policy = validatePolicyOverrides(context);
+    const { config } = context;
+    policy = validatePolicyOverrides({
+      gasLimit: context.gasLimit ?? config?.gasLimit,
+      gasPrice: context.gasPrice ?? config?.gasPrice,
+      deadlineSafetyBufferBlocks: context.deadlineSafetyBufferBlocks ?? config?.deadlineSafetyBufferBlocks,
+    });
   } catch (error) {
     return no(error instanceof Error ? error.message : "This action can't be read.");
   }

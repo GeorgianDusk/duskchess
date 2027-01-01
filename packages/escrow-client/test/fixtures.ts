@@ -12,7 +12,8 @@ import {
 import type { DuskNode, NodeTransaction } from "@dusk-network/dusk-node";
 import type { ContractEntry } from "#deployments";
 import { argsOf, type EscrowAction } from "#actions";
-import { createEscrowClient, type EscrowClient } from "#escrow";
+import type { EscrowClient } from "#escrow";
+import { createEscrowClient } from "#index";
 import { decodeMatch, type EscrowStatus, type MatchRecord } from "#records";
 
 export const WHITE =

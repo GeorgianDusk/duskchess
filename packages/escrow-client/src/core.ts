@@ -2,7 +2,8 @@
  * Application-agnostic Dusk 1v1 escrow client & recovery core (V1 escrow wire ABI).
  *
  * Consumers supplying their own pinned contract registry and chain/branding config
- * can import from `@duskchess/escrow-client/core` without loading DuskChess deployment pins.
+ * can import from `@duskchess/escrow-client/core` without loading DuskChess deployment pins
+ * or branding. `createEscrowClient` and `openEscrow` need a `config` with the app's name here.
  *
  * Note: record decoders and action encoders currently speak the V1 contract ABI
  * (`white`/`black`/`game_hash`, `matches_with_funds_page`). V2 neutral contract ABI
@@ -51,7 +52,9 @@ export {
   openEscrow,
   randomSalt,
   type EscrowClient,
+  type EscrowClientParts,
   type NodeFacts,
+  type OpenEscrowOptions,
   type SubmitResult,
 } from "#escrow";
 export {
@@ -99,6 +102,7 @@ export {
   loadRecoverable,
   MAX_RECORD_AGE_BLOCKS,
   planRecovery,
+  readRecoverableMatches,
   recoveryCommand,
   staleRecords,
   type RecoverableMatch,
