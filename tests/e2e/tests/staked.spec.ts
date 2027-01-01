@@ -41,7 +41,10 @@ test("a private staked win pays the winner both stakes", async ({ stage }) => {
   await expect(depositButton(black)).toBeEnabled();
   expect(white.wallet!.approved.at(-1)).toMatchObject({
     origin: server.url,
-    params: { privacy: "public", contractId: `0x${CONTRACT_ID}`, fnName: "create_match", deposit: String(STAKE) },
+    params: {
+      privacy: "public", contractId: `0x${CONTRACT_ID}`, fnName: "create_match", deposit: String(STAKE),
+      display: { title: "Deposit your Dusk.Chess entry" },
+    },
   });
 
   await test.step("no game starts before the second deposit is final", async () => {

@@ -14,9 +14,23 @@ import { CASUAL, Client, createSchema, fakeVerifier, nextIp, ORIGIN, startTestSe
 
 const EVIL = "https://evil.example";
 const SCRIPT = "\n  var first = 1;\n";
+const DATA = '{"@context":"https://schema.org","@type":"WebApplication"}';
+const RECOVERY_TITLE = "<title>Get your $DUSK back · Dusk.Chess</title>";
 const pageWith = (script: string, asset: string): string =>
-  `<!doctype html><html><head><meta charset="utf-8" /><script>${script}</script><script type="module" crossorigin src="./assets/${asset}"></script></head><body></body></html>`;
+  `<!doctype html><html><head><meta charset="utf-8" /><link rel="canonical" href="https://duskchess.test/" />` +
+  `<title>Dusk.Chess</title><meta name="robots" content="index, follow" /><script type="application/ld+json">${DATA}</script>` +
+  `<script>${script}</script><script type="module" crossorigin src="./assets/${asset}"></script></head><body></body></html>`;
 const hashOf = (script: string): string => `'sha256-${createHash("sha256").update(script).digest("base64")}'`;
+const files = [
+  ["robots.txt", "text/plain; charset=utf-8", 3600],
+  ["llms.txt", "text/plain; charset=utf-8", 3600],
+  ["licences.txt", "text/plain; charset=utf-8", 3600],
+  ["sitemap.xml", "application/xml; charset=utf-8", 3600],
+  ["og-card.png", "image/png", 86400],
+  ["og-card.jpg", "image/jpeg", 86400],
+  ["favicon.ico", "image/x-icon", 86400],
+  ["icon.svg", "image/svg+xml", 86400],
+] as const;
 
 let schema: Awaited<ReturnType<typeof createSchema>>;
 let server: TestServer;
@@ -28,8 +42,11 @@ beforeAll(async () => {
   await mkdir(join(pages, "assets"));
   // As Git checks it out on Windows.
   await writeFile(join(pages, "index.html"), pageWith(SCRIPT.replaceAll("\n", "\r\n"), "index-one.js"));
-  await writeFile(join(pages, "recover.html"), "<title>Recover</title>");
-  await writeFile(join(pages, "icon.svg"), "<svg/>");
+  await writeFile(join(pages, "recover.html"), RECOVERY_TITLE);
+  for (const [file] of files) await writeFile(join(pages, file), file);
+  await writeFile(join(pages, ".env"), "fixture");
+  await mkdir(join(pages, ".git"));
+  await writeFile(join(pages, ".git", "config"), "fixture");
   await writeFile(join(pages, "assets", "index-one.js"), "export {};");
   server = await startTestServer(
     schema.schema,
@@ -52,7 +69,7 @@ const HEADERS = {
   "strict-transport-security": "max-age=31536000; includeSubDomains",
 };
 /** `fetch` would tidy up some of these paths before it sends them. */
-const ask = (url: string, headers: Record<string, string> = {}, method: "GET" | "POST" | "PATCH" = "GET") =>
+const ask = (url: string, headers: Record<string, string> = {}, method: "GET" | "HEAD" | "POST" | "PATCH" = "GET") =>
   server.app.inject({ method, url, headers: { "fly-client-ip": nextIp(), ...headers } });
 
 describe("a path of the API", () => {
@@ -70,6 +87,7 @@ describe("a path of the API", () => {
     const one = { origin: ORIGIN, "fly-client-ip": ip };
     const first = await ask(url, one, "POST");
     expect([first.statusCode, first.headers["cache-control"]]).toEqual([200, "no-store"]);
+    expect(first.headers["x-robots-tag"]).toBe("noindex, nofollow");
     const rest = await Promise.all(Array.from({ length: 34 }, () => ask(url.replace(/[^/]+$/, "profile"), one, "PATCH")));
     const limited = rest.filter((reply) => reply.statusCode === 429);
     expect(limited.length).toBeGreaterThanOrEqual(3);
@@ -106,7 +124,7 @@ it("sends every header with every answer, also when the path makes no sense", as
     const reply = await ask(url, { origin: ORIGIN });
     expect([url, reply.statusCode]).toEqual([url, status]);
     expect(reply.headers).toMatchObject(expected);
-    if (status >= 400) expect([url, reply.headers["cache-control"]]).toEqual([url, "no-store"]);
+    if (status >= 400 || url === "/healthz") expect(reply.headers).toMatchObject({ "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" });
     if (status === 400) expect(reply.json()).toEqual({ error: "BAD_REQUEST" });
   }
 });
@@ -130,11 +148,85 @@ describe("the page", () => {
     expect(two).toContain(`'wasm-unsafe-eval' ${hashOf("a")} ${hashOf("b")}; style-src`);
   });
 
+  it("keeps structured data in the HTML without granting it permission to execute", async () => {
+    const page = await ask("/");
+    expect(page.body).toContain(DATA);
+    expect(page.headers["content-security-policy"]).not.toContain(hashOf(DATA));
+    const scripts = "<script TYPE = 'application/ld+json'>data</script><script type=module>a</script><script type='text/javascript'>b</script>";
+    expect(contentSecurityPolicy(scripts)).toContain(`'wasm-unsafe-eval' ${hashOf("a")} ${hashOf("b")}; style-src`);
+  });
+
+  it.each(files)("serves %s as a public file, also to HEAD requests", async (file, type, seconds) => {
+    for (const method of ["GET", "HEAD"] as const) {
+      const reply = await ask(`/${file}?v=1`, {}, method);
+      expect(reply.statusCode).toBe(200);
+      expect(reply.headers).toMatchObject({ "content-type": type, "cache-control": `public, max-age=${seconds}` });
+      expect(reply.headers["x-robots-tag"]).toBeUndefined();
+      expect(reply.body).toBe(method === "GET" ? file : "");
+    }
+  });
+
+  it("serves the same public content to search, answer and preview readers without a session", async () => {
+    const readers = ["Discordbot", "Twitterbot", "TelegramBot", "Slackbot", "Googlebot", "Bingbot", "OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "PerplexityBot"];
+    for (const path of ["/", "/practice", "/profile", "/licences", "/robots.txt", "/sitemap.xml", "/llms.txt", "/og-card.png"]) {
+      const standard = await ask(path);
+      for (const reader of readers) {
+        const reply = await ask(path, { "user-agent": reader });
+        expect([reader, path, reply.statusCode, reply.body]).toEqual([reader, path, 200, standard.body]);
+        expect(reply.headers["x-robots-tag"]).toBeUndefined();
+        expect(reply.headers["set-cookie"]).toBeUndefined();
+      }
+    }
+  });
+
+  it("indexes only public pages and preserves the standalone recovery document", async () => {
+    const id = "00112233-4455-4677-8899-aabbccddeeff";
+    const publicPages = ["/", "/index.html", "/practice", "/profile?tab=board", "/licences/"];
+    const privatePages = [`/play/${id}`, `/watch/${id}/`, "/join/7K3MQ9XV2C", "/%6aoin/7K3MQ9XV2C", "/recover", "/recover.html"];
+    for (const path of [...publicPages, ...privatePages]) {
+      for (const method of ["GET", "HEAD"] as const) {
+        const reply = await ask(path, {}, method);
+        expect([path, reply.statusCode, reply.headers["cache-control"]]).toEqual([path, 200, "no-cache"]);
+        expect(reply.headers["x-robots-tag"]).toBe(privatePages.includes(path) ? "noindex, nofollow" : undefined);
+        if (method === "HEAD") expect(reply.body).toBe("");
+        else expect(reply.body).toContain(path === "/recover.html" ? RECOVERY_TITLE : DATA);
+      }
+    }
+  });
+
+  it("serves the public canonical URLs and private robots metadata without running JavaScript", async () => {
+    for (const route of ["/practice", "/profile", "/licences"]) {
+      const { body } = await ask(`${route}/?source=link`, { host: "other.example" });
+      expect(body).toContain(`rel="canonical" href="https://duskchess.test${route}"`);
+    }
+    for (const route of ["/recover", "/recover/"]) {
+      const { body } = await ask(route);
+      expect(body).toContain(RECOVERY_TITLE);
+      expect(body).toContain('name="robots" content="noindex, nofollow"');
+    }
+    for (const reader of ["Discordbot", "Twitterbot", "TelegramBot", "Slackbot"]) {
+      const reply = await ask("/join/7K3MQ9XV2C", { "user-agent": reader });
+      expect(reply.headers["x-robots-tag"]).toBe("noindex, nofollow");
+      expect(reply.body).toContain('name="robots" content="noindex, nofollow"');
+      expect(reply.body).toContain("<title>Dusk.Chess</title>");
+    }
+  });
+
+  it("never substitutes the page for a missing resource or an unrecognized client route", async () => {
+    for (const path of [
+      "/.env", "/.git/config", "/wp-login.php", "/xmlrpc.php", "/nonexistent.js", "/missing.css", "/missing.png",
+      "/foo/bar/baz", "/nonexistent/deep/unknown-route", "/unknown", "/join/short", "/play/invalid", "/watch/whatever.js",
+    ]) {
+      const reply = await ask(path);
+      expect([path, reply.statusCode, reply.json()]).toEqual([path, 404, { error: "NOT_FOUND" }]);
+      expect(reply.headers).toMatchObject({ "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" });
+    }
+  });
+
   it("is asked for every time, and files named after their content never again", async () => {
     const cached = async (url: string) => (await ask(url)).headers["cache-control"];
     for (const url of ["/", "/index.html", "/recover.html", "/practice", "/join/7K3MQ9XV2C"]) expect([url, await cached(url)]).toEqual([url, "no-cache"]);
     expect(await cached("/assets/index-one.js")).toBe("public, max-age=31536000, immutable");
-    expect(await cached("/icon.svg")).toBe("public, max-age=0");
     // A file that isn't there yet may be there after the next build.
     expect(await cached("/assets/index-two.js")).toBe("no-store");
   });
@@ -162,6 +254,43 @@ describe("the page", () => {
     }
     expect((await ask("/practice")).body).toContain("index-one.js");
   });
+});
+
+it("rejects malformed hosts and limits the production Caddy site to configured hosts", async () => {
+  for (const host of ["user@example.test", "bad host", "example.test:65536", "bad..host", "[invalid]"]) {
+    expect([host, (await ask("/", { host })).statusCode]).toEqual([host, 400]);
+  }
+  const other = await createSchema();
+  const caddy = await startTestServer(other.schema, { production: true, proxyTrust: "caddy", webDist: pages });
+  try {
+    const request = (host: string, url = "/") => caddy.app.inject({ url, headers: { host } });
+    expect((await request("DUSKCHESS.TEST:443")).statusCode).toBe(200);
+    expect((await request("other.example")).statusCode).toBe(403);
+    expect((await request("127.0.0.1:8080", "/healthz")).statusCode).toBe(200);
+  } finally {
+    await caddy.stop();
+    await other.drop();
+  }
+});
+
+it("rejects a body over 8 KiB before creating a session and treats a plain GET as no upgrade", async () => {
+  const result = await server.app.inject({ url: "/api/session", method: "POST", headers: { origin: ORIGIN }, payload: { text: "a".repeat(8192) } });
+  expect(result.statusCode).toBe(413);
+  expect(result.headers["set-cookie"]).toBeUndefined();
+  expect(result.headers).toMatchObject({ "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" });
+  expect((await ask("/ws", { origin: ORIGIN })).statusCode).toBe(404);
+  await expect(server.app.injectWS("/practice", { headers: { host: "duskchess.test", origin: ORIGIN } })).rejects.toThrow("404");
+});
+
+it("gives health checks a separate allowance per network, with a retry time", async () => {
+  const headers = { "fly-client-ip": nextIp() };
+  const results = await Promise.all(Array.from({ length: 21 }, () => ask("/healthz", headers)));
+  expect(results.filter((reply) => reply.statusCode === 200)).toHaveLength(20);
+  expect(results.find((reply) => reply.statusCode === 429)?.headers["retry-after"]).toBe("1");
+  expect((await ask("/api/session", { ...headers, origin: ORIGIN }, "POST")).statusCode).toBe(200);
+  expect((await ask("/healthz")).statusCode).toBe(200);
+  await server.clock.advance(1100);
+  expect((await ask("/healthz", headers)).statusCode).toBe(200);
 });
 
 describe("a session", () => {

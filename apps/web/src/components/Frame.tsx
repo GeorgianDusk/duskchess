@@ -3,21 +3,17 @@ import { defineDuskConnectButton } from "@dusk-network/connect/ui";
 import { TESTNET_CHAIN_ID } from "@duskchess/escrow-client";
 import { useRef, type ReactNode } from "react";
 import { useChain } from "../chain/context";
+import { RookMoon } from "./RookMoon";
 
 defineDuskConnectButton();
 
 export const DISCLAIMER =
-  "Dusk.Chess is a personal project by George. It is not an official Dusk product. Testnet only (dusk:2): test-DUSK has no value.";
+  "Dusk.Chess is an independent app built on Dusk. Not an official Dusk product. Testnet only (dusk:2): test-DUSK has no value.";
 
-/** The name as it is drawn at the top of every page: four squares of a board, then the words. */
+/** The name as it is drawn at the top of every page: the mark, then the words. */
 export const Wordmark = () => (
   <>
-    <span className="mark" aria-hidden="true">
-      <i />
-      <i />
-      <i />
-      <i />
-    </span>
+    <RookMoon />
     Dusk.Chess
   </>
 );

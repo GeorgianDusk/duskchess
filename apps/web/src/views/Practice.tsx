@@ -177,7 +177,7 @@ function LoadFen() {
   };
   return (
     <form className="field" onSubmit={submit}>
-      <label htmlFor={id}>Load a FEN</label>
+      <label htmlFor={id}>Load a position (FEN)</label>
       <div className="share">
         <input
           id={id}

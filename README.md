@@ -1,13 +1,14 @@
 # Dusk.Chess
 
-Play 1v1 chess without a wallet, or invite a friend to play for test `$DUSK` held in non-custodial escrow on Dusk L1. George built Dusk.Chess as a personal project, independent of the Dusk Foundation.
+Play 1v1 chess free without a wallet, or invite a friend to play for test `$DUSK` on Dusk L1. A smart contract holds both entries. The winner gets the full prize with no Dusk.Chess fee. A draw or void game refunds both players. Network fees are separate.
 
-**Testnet only (`dusk:2`).** Test-DUSK has no monetary value. Escrow pays the winner both entries with zero rake. Draws and void games refund both players. Network gas is separate.
+Dusk.Chess is an independent app built on Dusk. Not an official Dusk product. **Testnet only (`dusk:2`): test-DUSK has no value.**
 
 ## Play
 
 - **Casual** — Open a table, join one from the lobby or share an invite link. Choose Bullet (`1+0`, `2+1`), Blitz (`3+0` default, `5+0`) or Rapid (`10+0`). Each player gets 60 seconds for their first move. Clocks and increments start after Black replies.
 - **Private matches** — Choose an entry and see the prize before joining. Both players sign in with Dusk Wallet and go straight to funding checks. Public `$DUSK` tables are disabled by default and require a 60-second ready check when enabled.
+- **Refunds** — Open `/recover` to find unclaimed payouts or get your entry back. Before claiming, cancel a match nobody joined or close one that ran out of time.
 - **Practice** — Try openings and endgames, step through moves and copy the PGN on a local board at `/practice`.
 - **Profile** — Choose a display name and avatar at `/profile`. Pick one of seven dark site themes, starting with Arcade ’96, and mix seven board themes with six SVG piece sets.
 

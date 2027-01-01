@@ -121,7 +121,7 @@ export function Lobby() {
     <div className={link === "online" ? "tables-view" : "tables-view stale"}>
       {link === "online" ? null : (
         <p className="reconnecting" role="status">
-          {lobby ? "Reconnecting. This list may be out of date." : "Connecting to the game server…"}
+          {lobby ? "Reconnecting. This list may be out of date." : "Connecting…"}
         </p>
       )}
       {seeks.length ? (
@@ -135,7 +135,7 @@ export function Lobby() {
         <p className="empty">
           {own
             ? "Nobody else is waiting. You can move pieces on the practice board until someone sits down."
-            : "Nobody is waiting right now. Click Play now to open a table, with a link to send to a friend."}
+            : "No open tables yet. Click Play now to start one and invite a friend."}
         </p>
       ) : null}
     </div>
@@ -149,7 +149,7 @@ export function Lobby() {
           ))}
         </ul>
       ) : (
-        <p className="empty">{lobby ? "No game is being played right now." : "Connecting to the game server…"}</p>
+        <p className="empty">{lobby ? "No game is being played right now." : "Connecting…"}</p>
       )}
       {live.length ? <p className="hint">Shown a little late, so nobody can pass moves to a player.</p> : null}
     </>

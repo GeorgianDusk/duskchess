@@ -42,10 +42,14 @@ export async function signIn(player: Player): Promise<void> {
   const before = await player.context.cookies();
   await player.connectWallet();
   await player.press(player.button("Sign in with your wallet"));
-  await expect(player.button("Sign in with your wallet")).toHaveCount(0);
 
   // The login replaces the cookie and the server drops the old socket with 4001 (B04). The page comes back by itself.
   await expect.poll(async () => (await player.sockets()).map((socket) => socket.closed)).toEqual([4001, null]);
+  await expect(player.button("Sign in with your wallet")).toHaveCount(0);
+  expect(player.wallet!.approved.at(-1)).toMatchObject({
+    method: "dusk_signAuth",
+    params: { statement: "Sign in to Dusk.Chess (testnet). This moves no funds." },
+  });
   const after = await player.context.cookies();
   expect(after.map(({ name, httpOnly, sameSite }) => ({ name, httpOnly, sameSite }))).toEqual([{ name: "duskchess", httpOnly: true, sameSite: "Lax" }]);
   expect(after[0]!.value).not.toBe(before[0]!.value);
@@ -80,7 +84,7 @@ export async function sitDownForAStake(stage: Stage, server: GameServer): Promis
   return seated;
 }
 
-export const stakePanel = (player: Player) => player.page.getByRole("region", { name: "Stake", exact: true });
+export const stakePanel = (player: Player) => player.page.getByRole("region", { name: "Entry and prize", exact: true });
 export const transaction = (player: Player) => player.page.getByRole("region", { name: "Your transaction" });
 
 export const depositButton = (player: Player) => player.button("Deposit 1 $DUSK");

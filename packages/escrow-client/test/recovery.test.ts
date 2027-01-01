@@ -11,7 +11,10 @@ describe("the next step, for every state and height", () => {
     planRecovery({ match: record(change), height, viewer, ...(signer === undefined ? {} : { signer }) });
 
   it.each([1_000n, 1_019n, 1_020n, 1_021n, 9_999n])("lets the creator cancel then claim at height %s", (height) => {
-    expect(next(CREATED, height)).toMatchObject({ step: "cancel", fnName: "cancel_match", then: "claim", amountLux: 1_000_000_000n });
+    expect(next(CREATED, height)).toMatchObject({
+      step: "cancel", fnName: "cancel_match", then: "claim", amountLux: 1_000_000_000n,
+      headline: "Nobody joined", detail: "Cancel the match, then claim your 1 DUSK.",
+    });
   });
 
   it("makes everyone else wait for join_deadline, then expire", () => {
@@ -27,23 +30,33 @@ describe("the next step, for every state and height", () => {
       step: "wait",
       fnName: null,
       blocksRemaining: 30n,
-      headline: "Refund opens in 30 blocks (~5 min)",
+      headline: "Refund opens in ~5 min",
+      detail: "If there's no result by then, both players can get their entry back.",
     });
-    expect(next({ state }, 1_059n)).toMatchObject({ step: "wait", headline: "Refund opens in 1 block (~10 s)" });
+    expect(next({ state, settlement_deadline: 1_360 }, 1_000n).headline).toBe("Refund opens in ~60 min");
+    expect(next({ state }, 1_059n)).toMatchObject({ step: "wait", headline: "Refund opens in ~10 s" });
     for (const height of [1_060n, 1_061n]) {
-      expect(next({ state }, height)).toMatchObject({ step: "expire", fnName: "expire", then: "claim" });
+      expect(next({ state }, height)).toMatchObject({
+        step: "expire", fnName: "expire", then: "claim",
+        headline: "Refund ready", detail: "This match ran out of time. Close it, then claim the entry.",
+      });
       expect(next({ state }, height, BLACK)).toMatchObject({ step: "expire", then: "claim", beneficiary: BLACK });
     }
   });
 
   it.each(["Settled", "Drawn", "Void", "Expired"])("claims from %s at any height", (state) => {
     for (const height of [1_001n, 1_060n, 9_999n]) {
-      expect(next({ state }, height)).toMatchObject({ step: "claim", fnName: "claim", then: null, beneficiary: WHITE });
+      expect(next({ state }, height)).toMatchObject({
+        step: "claim", fnName: "claim", then: null, beneficiary: WHITE,
+        detail: "This match is finished. Claim sends it to your wallet.",
+      });
     }
   });
 
   it("uses claim_for when the connected account isn't the one owed", () => {
-    expect(next({ state: "Expired" }, 1_060n, WHITE, OUTSIDER)).toMatchObject({ step: "claim_for", beneficiary: WHITE });
+    expect(next({ state: "Expired" }, 1_060n, WHITE, OUTSIDER)).toMatchObject({
+      step: "claim_for", beneficiary: WHITE, detail: "This can only go to the player it belongs to.",
+    });
     expect(next({ state: "Expired" }, 1_060n, null)).toMatchObject({ step: "claim_for", beneficiary: WHITE });
     expect(next({ state: "Funded" }, 1_060n, WHITE, OUTSIDER)).toMatchObject({ step: "expire", then: "claim_for" });
     // Someone else can't cancel for the creator.
@@ -56,7 +69,9 @@ describe("the next step, for every state and height", () => {
   });
 
   it("stops at Claimed, and separates a missing match from an empty one", () => {
-    expect(next({ state: "Claimed", white_lux: 0, black_lux: 0 }, 2_000n)).toMatchObject({ step: "done", fnName: null });
+    expect(next({ state: "Claimed", white_lux: 0, black_lux: 0 }, 2_000n)).toMatchObject({
+      step: "done", fnName: null, headline: "All paid out", detail: "Nothing left to claim from this match.",
+    });
     expect(planRecovery({ match: null, height: 1n, viewer: WHITE })).toMatchObject({ step: "unknown_match", fnName: null });
   });
 

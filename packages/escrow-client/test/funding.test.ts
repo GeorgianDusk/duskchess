@@ -1,4 +1,4 @@
-/** Threat model A14: when a match counts as funded, and when it doesn't. */
+/** Threat model A14 and spec §10: when a match counts as funded, and when it doesn't. */
 import type { NodeTransaction } from "@dusk-network/dusk-node";
 import { describe, expect, it } from "vitest";
 import { callMismatch, checkFunding, findJoinTx, pollFinality, type ExpectedFunding, type TxProgress } from "#funding";
@@ -133,9 +133,9 @@ describe("checkFunding", () => {
     ["White differs", rawMatch({ white: OUTSIDER }), /players/],
     ["Black differs", rawMatch({ black: OUTSIDER }), /players/],
     ["the seats are swapped", rawMatch({ white: BLACK, black: WHITE }), /players/],
-    ["the stake differs", rawMatch({ stake_lux: 2_000_000_000 }), /stake/],
-    ["White's slot is short by 1 LUX", rawMatch({ white_lux: 999_999_999 }), /stake/],
-    ["Black's slot is empty", rawMatch({ black_lux: 0 }), /stake/],
+    ["the entry differs", rawMatch({ stake_lux: 2_000_000_000 }), /entry/],
+    ["White's slot is short by 1 LUX", rawMatch({ white_lux: 999_999_999 }), /entry/],
+    ["Black's slot is empty", rawMatch({ black_lux: 0 }), /entry/],
     ["it was funded one block later", rawMatch({ funded_at: 1_001 }), /another block/],
     ["it was funded one block earlier", rawMatch({ funded_at: 999 }), /another block/],
     ["the state isn't one we know", rawMatch({ state: "Paid" }), /match state/],

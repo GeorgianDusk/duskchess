@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 /** §2.9: every escrow ever deployed, every match in it, and no server anywhere. */
+import { createDuskWallet } from "@dusk-network/connect";
 import { buildRegistry, DEFAULT_NODE_URL, MAX_FUNDS_PAGES, PHASE0_CONTRACT_ID } from "@duskchess/escrow-client";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +13,8 @@ import { button, cleanUp, click, hasButton, REGISTRY, settle, show, submit, text
 
 afterEach(cleanUp);
 
+/** What the two lists are called, new contract first. */
+const [CURRENT, OLDER] = REGISTRY.contracts.map(({ label }) => label) as [string, string];
 const id = (n: number): string => n.toString(16).padStart(64, "0");
 const P0_STATUS = { ...STATUS, contractId: PHASE0_CONTRACT_ID, maxTotalLockedLux: 20_000_000_000n };
 const expired = record({ state: "Expired", resolution: "Expired" });
@@ -70,7 +73,7 @@ const calls = (chain: FakeChain, contract: string, fn: string): number =>
 describe("two contracts at once", () => {
   it("lists every match in both, following the pages of the new one", async () => {
     const { chain, socket } = await open();
-    await until(() => cards("Phase 1 escrow").length === 3 && cards("Phase 0 escrow").length === 2);
+    await until(() => cards(CURRENT).length === 3 && cards(OLDER).length === 2);
     expect(calls(chain, CONTRACT, "matches_with_funds_page")).toBeGreaterThanOrEqual(5);
     expect(calls(chain, CONTRACT, "matches_with_funds")).toBe(0);
     expect(calls(chain, PHASE0_CONTRACT_ID, "matches_with_funds_page")).toBe(0);
@@ -85,10 +88,10 @@ describe("two contracts at once", () => {
 
   it("sends each call to the contract that holds the match", async () => {
     const { sent } = await open();
-    await until(() => cards("Phase 0 escrow").length === 2);
-    const [verification, finished] = [MATCH_ID, GAME_HASH].map((matchId) => cards("Phase 0 escrow").find((c) => c.innerHTML.includes(matchId))!);
-    expect(text(verification)).toContain("Expire, then claim");
-    expect(text(finished)).toContain("Claim 1 DUSK");
+    await until(() => cards(OLDER).length === 2);
+    const [verification, finished] = [MATCH_ID, GAME_HASH].map((matchId) => cards(OLDER).find((c) => c.innerHTML.includes(matchId))!);
+    expect(text(verification)).toContain("Close match");
+    expect(text(finished)).toContain("Claim 1 $DUSK");
     await click(button("Claim", finished));
     await until(() => sent.length === 1);
     expect(sent[0]).toMatchObject({
@@ -99,11 +102,11 @@ describe("two contracts at once", () => {
 
   it("writes the command for the right contract, with the full gas limit", async () => {
     await open();
-    await until(() => cards("Phase 1 escrow").length === 3);
-    expect(text(cards("Phase 1 escrow")[0]!)).toContain(
+    await until(() => cards(CURRENT).length === 3);
+    expect(text(cards(CURRENT)[0]!)).toContain(
       `rusk-wallet --network testnet contract-call --address ${WHITE} --contract-id ${CONTRACT} --fn-name claim --fn-args ${id(1)} --gas-limit 30000000`
     );
-    expect(text(section("Phase 0 escrow"))).toContain(
+    expect(text(section(OLDER))).toContain(
       `--contract-id ${PHASE0_CONTRACT_ID} --fn-name expire --fn-args ${MATCH_ID} --gas-limit 30000000`
     );
   });
@@ -112,8 +115,11 @@ describe("two contracts at once", () => {
     const chain = world();
     delete chain.escrows[CONTRACT];
     await open(chain);
-    await until(() => cards("Phase 0 escrow").length === 2 && text(section("Phase 1 escrow")).includes("Couldn't read this contract"));
-    expect(text(section("Phase 1 escrow"))).toContain("This doesn't mean that nothing is there.");
+    await until(() => cards(OLDER).length === 2 && text(section(CURRENT)).includes("Couldn't load these matches."));
+    expect(text(section(CURRENT))).toContain("You may still have $DUSK to claim. Try again.");
+    // What went wrong in detail is for whoever opens the drawer.
+    expect(text(section(CURRENT))).not.toMatch(/contract/i);
+    await until(() => text(document.querySelector(".advanced .contracts .error-text")).startsWith("Couldn't read the contract"));
   });
 
   it.each(["from the start", "later"])("keeps Phase 0 usable when only the new contract's get_status fails, %s", async (when) => {
@@ -121,35 +127,36 @@ describe("two contracts at once", () => {
     const p1 = chain.escrows[CONTRACT]!;
     p1.statusDown = when === "from the start";
     const { sent } = await open(chain);
-    await until(() => cards("Phase 0 escrow").length === 2 && text().includes("block 1060"));
-    if (when === "later") await until(() => cards("Phase 1 escrow").length === 3);
+    await until(() => cards(OLDER).length === 2 && text().includes("block 1060"));
+    if (when === "later") await until(() => cards(CURRENT).length === 3);
     p1.statusDown = true;
     chain.height = 1_061;
     await pollNow();
     // The node is still followed: the new block arrives, and so does the failure of the one contract.
     await until(() => text().includes("block 1061"));
-    await until(() => text(section("Phase 1 escrow")).includes(when === "later" ? "These records couldn't be refreshed" : "Couldn't read this contract"));
+    await until(() => text(section(CURRENT)).includes(when === "later" ? "This list may be out of date." : "Couldn't load these matches."));
     await settle();
-    expect(text()).not.toContain("The chain can't be read right now");
-    const phase0 = section("Phase 0 escrow");
-    expect(text(phase0)).not.toContain("couldn't be refreshed");
-    expect(button("Expire match", phase0).disabled).toBe(false);
+    expect(text()).not.toContain("Can't check your matches right now.");
+    const phase0 = section(OLDER);
+    expect(text(phase0)).not.toContain("out of date");
+    expect(button("Close match", phase0).disabled).toBe(false);
     expect(text(phase0)).toContain(`--contract-id ${PHASE0_CONTRACT_ID} --fn-name expire --fn-args ${MATCH_ID}`);
     expect(text(phase0)).toContain(`--contract-id ${PHASE0_CONTRACT_ID} --fn-name claim --fn-args ${GAME_HASH}`);
-    await click(button("Claim", cards("Phase 0 escrow").find((card) => card.innerHTML.includes(GAME_HASH))));
+    await click(button("Claim", cards(OLDER).find((card) => card.innerHTML.includes(GAME_HASH))));
     await until(() => sent.length === 1);
     expect(sent[0]?.params).toMatchObject({ fnName: "claim", contractId: `0x${PHASE0_CONTRACT_ID}` });
   });
 
   it("still turns Phase 0 off when the node itself fails", async () => {
     const { chain } = await open();
-    await until(() => cards("Phase 0 escrow").length === 2);
+    await until(() => cards(OLDER).length === 2);
     chain.chainId = 1;
     await pollNow();
-    await until(() => text(section("Phase 0 escrow")).includes("These records couldn't be refreshed"));
-    expect(text()).toContain("The chain can't be read right now");
-    expect(button("Expire match", section("Phase 0 escrow")).disabled).toBe(true);
-    expect(text(section("Phase 0 escrow"))).not.toContain("rusk-wallet --network");
+    await until(() => text(section(OLDER)).includes("This list may be out of date.Refresh before you claim."));
+    expect(text()).toContain("Can't check your matches right now.Try again in a minute, or switch connection under Advanced.");
+    expect(text(document.querySelector(".advanced"))).toContain("Not connected. ");
+    expect(button("Close match", section(OLDER)).disabled).toBe(true);
+    expect(text(section(OLDER))).not.toContain("rusk-wallet --network");
   });
 
   it("doesn't call a list empty when it couldn't be read to the end", async () => {
@@ -159,14 +166,14 @@ describe("two contracts at once", () => {
     const others = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [id(i + 1), record({ white: OUTSIDER })]));
     p1.matches = others(MAX_FUNDS_PAGES + 1);
     await open(chain);
-    await until(() => text(section("Phase 1 escrow")).includes("This list may be incomplete"));
-    expect(cards("Phase 1 escrow")).toHaveLength(0);
-    expect(text(section("Phase 1 escrow"))).not.toContain("No match here holds DUSK");
+    await until(() => text(section(CURRENT)).includes("There may be more matches."));
+    expect(cards(CURRENT)).toHaveLength(0);
+    expect(text(section(CURRENT))).not.toContain("Nothing to claim");
     // The same contract, read to the end, may say so.
     p1.matches = others(2);
     await click(button("Find my matches"));
-    await until(() => text(section("Phase 1 escrow")).includes("No match here holds DUSK for this account."));
-    expect(text(section("Phase 1 escrow"))).not.toContain("This list may be incomplete");
+    await until(() => text(section(CURRENT)).includes("Nothing to claim for this wallet."));
+    expect(text(section(CURRENT))).not.toContain("There may be more matches.");
   });
 
   it("goes on where the first search stopped, as often as someone asks", async () => {
@@ -178,16 +185,16 @@ describe("two contracts at once", () => {
       Object.fromEntries(Array.from({ length: count }, (_, i) => [id(i + 1), mine.includes(i + 1) ? expired : record({ white: OUTSIDER })]));
     p1.matches = matches([1, MAX_FUNDS_PAGES + 1], MAX_FUNDS_PAGES + 2);
     await open(chain);
-    const phase1 = section("Phase 1 escrow");
+    const phase1 = section(CURRENT);
     await until(() => hasButton("Load more matches"));
-    expect(cards("Phase 1 escrow")).toHaveLength(1);
-    expect(text(phase1)).toContain("This list may be incomplete");
+    expect(cards(CURRENT)).toHaveLength(1);
+    expect(text(phase1)).toContain("There may be more matches.");
     await click(button("Load more matches"));
-    await until(() => cards("Phase 1 escrow").length === 2);
+    await until(() => cards(CURRENT).length === 2);
     // Both can be acted on, and nothing is said to be missing any more.
-    expect(cards("Phase 1 escrow").map((card) => button("Claim", card).disabled)).toEqual([false, false]);
+    expect(cards(CURRENT).map((card) => button("Claim", card).disabled)).toEqual([false, false]);
     expect(text(phase1)).toContain(`--fn-name claim --fn-args ${id(MAX_FUNDS_PAGES + 1)}`);
-    expect(text(phase1)).not.toContain("This list may be incomplete");
+    expect(text(phase1)).not.toContain("There may be more matches.");
     expect(hasButton("Load more matches")).toBe(false);
     expect(document.activeElement).toBe(phase1.querySelector('[role="group"]'));
 
@@ -195,13 +202,13 @@ describe("two contracts at once", () => {
     p1.matches = matches([1], MAX_FUNDS_PAGES + 2);
     chain.height = 1_061;
     await pollNow();
-    await until(() => text(phase1).includes("That was all. No more matches here hold DUSK for this account."));
-    expect(cards("Phase 1 escrow")).toHaveLength(1);
+    await until(() => text(phase1).includes("That's all. Nothing more to claim for this wallet."));
+    expect(cards(CURRENT)).toHaveLength(1);
   });
 
   it("offers no way on for the old contract's list, which has none", async () => {
     await open();
-    await until(() => cards("Phase 0 escrow").length === 2);
+    await until(() => cards(OLDER).length === 2);
     expect(hasButton("Load more matches")).toBe(false);
   });
 
@@ -224,9 +231,9 @@ describe("two contracts at once", () => {
 
   it("still lists Phase 0 when the build has no Phase 1 contract", async () => {
     await open(world(), { registry: buildRegistry({ driverBase: "/drivers/", phase1ContractId: undefined }) });
-    await until(() => cards("Phase 0 escrow").length === 2);
-    expect(section("Phase 1 escrow")).toBeNull();
-    expect(text()).toContain("No Phase 1 escrow in this build");
+    await until(() => cards(OLDER).length === 2);
+    expect(section(CURRENT)).toBeNull();
+    expect(text(document.querySelector(".advanced"))).toContain("Current matches aren't available on this page");
   });
 });
 
@@ -239,7 +246,8 @@ async function lookUpId(value: string): Promise<HTMLElement> {
 }
 
 describe("one match ID while the new contract hangs", () => {
-  const NOWHERE = "No Dusk.Chess escrow has a match with this ID.";
+  const NOWHERE = "No match with this ID. Check it and try again.";
+  const CHECKING = "Checking your matches…";
   /** Phase 1 takes the request for a match and answers only once released, if ever. */
   const hanging = () => {
     let release = (): void => {};
@@ -259,24 +267,26 @@ describe("one match ID while the new contract hangs", () => {
     const area = await lookUpId(MATCH_ID);
     await until(() => area.querySelectorAll(".recover-card").length === 1);
     expect(asked.length).toBeGreaterThan(0);
-    expect(text(area)).toContain("Reading the Phase 1 escrow…");
+    expect(text(area)).toContain(CHECKING);
     expect(text(area)).toContain(`--contract-id ${PHASE0_CONTRACT_ID} --fn-name expire --fn-args ${MATCH_ID} --gas-limit 30000000`);
     expect(text(area)).toContain(`--contract-id ${PHASE0_CONTRACT_ID} --fn-name claim --fn-args ${MATCH_ID} --gas-limit 30000000`);
-    expect(button("Expire match", area).disabled).toBe(false);
-    await click(button("Expire match", area));
+    expect(button("Close match", area).disabled).toBe(false);
+    await click(button("Close match", area));
     await until(() => sent.length === 1);
     expect(sent[0]?.params).toMatchObject({ fnName: "expire", fnArgs: `0x${MATCH_ID}`, contractId: `0x${PHASE0_CONTRACT_ID}` });
   });
 
   it("says that no contract has the match only after every one has answered", async () => {
     const { hold, release } = hanging();
-    await open(world(), { hold });
+    const { chain } = await open(world(), { hold });
     const area = await lookUpId(SALT);
-    await until(() => text(area).includes("Reading the Phase 1 escrow…") && !text(area).includes("Reading the Phase 0 escrow…"));
+    await until(() => calls(chain, PHASE0_CONTRACT_ID, "get_match") > 0);
     await settle();
+    expect(text(area)).toContain(CHECKING);
     expect(text(area)).not.toContain(NOWHERE);
     release();
     await until(() => text(area).includes(NOWHERE));
+    expect(text(area)).not.toContain(CHECKING);
   });
 
   it("doesn't say so when one contract couldn't be read, and gives its commands instead", async () => {
@@ -284,9 +294,58 @@ describe("one match ID while the new contract hangs", () => {
     delete chain.escrows[CONTRACT];
     await open(chain);
     const area = await lookUpId(SALT);
-    await until(() => text(area).includes("Couldn't read the Phase 1 escrow") && !text(area).includes("Reading the"));
+    await until(() => text(area).includes(`Couldn't check ${CURRENT.toLowerCase()}.`) && !text(area).includes(CHECKING));
     expect(text(area)).toContain(`--contract-id ${CONTRACT} --fn-name expire --fn-args ${SALT}`);
     expect(text(area)).not.toContain(NOWHERE);
+  });
+});
+
+describe("the page for someone who only wants their money back", () => {
+  const primary = (): string[] => [...document.querySelectorAll(".recover button.primary")].map(text);
+
+  it("says what it is for and offers the wallet first, then shows that wallet's matches", async () => {
+    await open(world(), { wallet: { wallet: createDuskWallet(), sent: [], switchAccount: () => {} } });
+    expect(text(document.querySelector("h1"))).toBe("Get your $DUSK back");
+    expect(text(document.querySelector("h1 + .lead"))).toBe("If a match stopped early or didn't pay out, claim your entry or prize here.");
+    // Right below the words, and besides the one in the header.
+    expect(document.querySelector(".lead + dusk-connect-button")?.getAttribute("theme")).toBe("dark");
+    expect(document.querySelectorAll("dusk-connect-button")).toHaveLength(2);
+    expect(text(document.querySelector(".recover form"))).toBe("Public wallet addressConnect the wallet you played with, or paste its public address.Find my matches");
+    // Two main buttons would be one too many.
+    expect(primary()).toEqual([]);
+    await type(document.querySelector<HTMLInputElement>(".recover form input")!, WHITE);
+    expect(primary()).toEqual(["Find my matches"]);
+    await cleanUp();
+
+    await open();
+    await until(() => cards(CURRENT).length === 3);
+    expect(document.querySelectorAll("dusk-connect-button")).toHaveLength(1);
+    expect(text(document.querySelector(".recover form .hint"))).toBe("Showing your connected wallet. Paste another address to check that one.");
+  });
+
+  it("keeps everything technical in closed drawers", async () => {
+    await open();
+    await until(() => cards(CURRENT).length === 3 && cards(OLDER).length === 2 && document.querySelectorAll(".contracts dd.num").length === 2);
+    const advanced = document.querySelector<HTMLDetailsElement>("details.advanced")!;
+    expect([advanced.open, text(advanced.querySelector("summary"))]).toEqual([false, "Advanced"]);
+    expect([...advanced.querySelectorAll("h2")].map(text)).toEqual(["Can't find your match?", "Connection", "Contracts"]);
+    expect(text(advanced)).toContain("This page works even when Dusk.Chess is offline.");
+    expect(text(advanced)).toContain("Copy the match ID from Match details or Verified on the game page.");
+    expect(text(advanced)).toMatch(/Connected · version \S+/);
+    // It comes last, after every list.
+    expect(advanced.nextElementSibling).toBeNull();
+    for (const card of [...cards(CURRENT), ...cards(OLDER)]) {
+      const commands = card.querySelector<HTMLDetailsElement>("details.command-line")!;
+      expect([commands.open, text(commands.querySelector("summary"))]).toEqual([false, "Use the command line instead"]);
+    }
+    for (const drawer of document.querySelectorAll("details")) drawer.remove();
+    expect(text(document.querySelector("main"))).not.toMatch(/stake|escrow|contract|\bnode\b|server|\bchain|\bgas\b|rusk-wallet|\bexpire|DuskChess|In use|\bOld\b/i);
+  });
+
+  it("names where a match is in words for players", async () => {
+    await open();
+    await until(() => cards(OLDER).length === 2);
+    expect([...section(OLDER).querySelectorAll(".recover-card .badge")].map(text).sort()).toEqual(["Checking result", "Closed"]);
   });
 });
 
@@ -301,12 +360,12 @@ describe("without a wallet", () => {
     const input = document.querySelector<HTMLInputElement>("main form input")!;
     await type(input, "not an account");
     await submit(input.closest("form"));
-    expect(text()).toContain("The account must be a public Dusk account.");
+    expect(text(document.querySelector(".recover form .error-text"))).toMatch(/public Dusk address/);
     await type(input, BLACK);
     await submit(input.closest("form"));
-    await until(() => cards("Phase 0 escrow").length === 2);
+    await until(() => cards(OLDER).length === 2);
     // Someone else is connected, so the payout goes to its owner with claim_for.
-    expect(text(section("Phase 0 escrow"))).toContain("--fn-name claim_for");
+    expect(text(section(OLDER))).toContain("--fn-name claim_for");
   });
 
   it("finds one match by its ID in whichever contract has it", async () => {
@@ -317,31 +376,32 @@ describe("without a wallet", () => {
     await lookUpId(`https://old.example/#/m/${MATCH_ID}`);
     await until(() => text(area).includes(`--contract-id ${PHASE0_CONTRACT_ID}`));
     await lookUpId(SALT);
-    await until(() => text(area).includes("No Dusk.Chess escrow has a match with this ID."));
+    await until(() => text(area).includes("No match with this ID. Check it and try again."));
   });
 });
 
 describe("another node", () => {
+  const nodeForm = () => [...document.querySelectorAll("form")].find((f) => text(f).startsWith("Dusk node"))!;
   const use = async (url: string) => {
-    const form = [...document.querySelectorAll("form")].find((f) => text(f).startsWith("Dusk node"))!;
+    const form = nodeForm();
     await type(form.querySelector("input")!, url);
     await submit(form);
   };
 
   it("is used once it answers on dusk:2", async () => {
     const { chain } = await open();
-    await until(() => cards("Phase 1 escrow").length === 3);
+    await until(() => cards(CURRENT).length === 3);
     await use("https://other-node.example");
     await until(() => chain.requests.some((url) => url.origin === "https://other-node.example" && url.pathname.includes("/on/contracts:")));
   });
 
   it("is refused on another chain", async () => {
     const { chain } = await open();
-    await until(() => cards("Phase 1 escrow").length === 3);
+    await until(() => cards(CURRENT).length === 3);
     chain.chainId = 1;
     await use("https://mainnet-node.example");
-    await until(() => text().includes("DuskChess only works on dusk:2"));
-    expect(document.querySelector<HTMLInputElement>("aside input")?.getAttribute("aria-invalid")).toBe("true");
+    await until(() => text().includes("Chess only works on dusk:2"));
+    expect(nodeForm().querySelector("input")?.getAttribute("aria-invalid")).toBe("true");
   });
 });
 
@@ -349,11 +409,11 @@ it("hides buttons and commands as soon as the records may be old", async () => {
   const { chain } = await open(world({ escrows: { [CONTRACT]: { driver: "phase1", status: STATUS, matches: { [MATCH_ID]: record(CREATED) } } } }), {
     registry: { ...REGISTRY, contracts: REGISTRY.contracts.slice(0, 1) },
   });
-  await until(() => text(section("Phase 1 escrow")).includes("--fn-name cancel_match"));
+  await until(() => text(section(CURRENT)).includes("--fn-name cancel_match"));
   chain.contractDown = true;
   await click(button("Find my matches"));
-  await until(() => text().includes("These records couldn't be refreshed"));
-  expect(text(section("Phase 1 escrow"))).not.toContain("rusk-wallet --network");
+  await until(() => text().includes("This list may be out of date."));
+  expect(text(section(CURRENT))).not.toContain("rusk-wallet --network");
   expect(button("Cancel match").disabled).toBe(true);
 });
 
@@ -361,41 +421,41 @@ it("acts on no record from a later block than the chain's, and turns itself back
   let release = (): void => {};
   let gate: Promise<void> | undefined;
   const { chain } = await open(world(), { hold: (url) => (url.pathname.includes("/on/contracts:") && url.pathname.includes("matches_with_funds") ? gate : undefined) });
-  await until(() => cards("Phase 0 escrow").length === 2 && text().includes("block 1060"));
+  await until(() => cards(OLDER).length === 2 && text().includes("block 1060"));
   gate = new Promise((resolve) => (release = resolve));
   // Another node behind the same address, or a block that was taken back.
   chain.height = 1_055;
   await pollNow();
   await until(() => text().includes("block 1055"));
-  const phase0 = section("Phase 0 escrow");
-  await until(() => text(phase0).includes("Waiting for the latest block…"));
+  const phase0 = section(OLDER);
+  await until(() => text(phase0).includes("Updating…"));
   expect(button("Claim", phase0).disabled).toBe(true);
   expect(text(phase0)).not.toContain("rusk-wallet --network");
   // It isn't a failure, so it doesn't look like one.
-  expect(text(phase0)).not.toContain("couldn't be refreshed");
+  expect(text(phase0)).not.toContain("out of date");
   release();
   await until(() => !button("Claim", phase0).disabled);
-  expect(text(phase0)).not.toContain("Waiting for the latest block…");
+  expect(text(phase0)).not.toContain("Updating…");
 });
 
 it("sends nothing else after a timeout until the transaction was checked again or dismissed", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
     const { chain, sent } = await open();
-    await until(() => cards("Phase 1 escrow").length === 3 && cards("Phase 0 escrow").length === 2);
-    const claims = (): boolean[] => cards("Phase 1 escrow").map((card) => button("Claim", card).disabled);
+    await until(() => cards(CURRENT).length === 3 && cards(OLDER).length === 2);
+    const claims = (): boolean[] => cards(CURRENT).map((card) => button("Claim", card).disabled);
     const claim = async (): Promise<void> => {
       const before = sent.length;
-      await click(button("Claim", cards("Phase 1 escrow")[0]));
+      await click(button("Claim", cards(CURRENT)[0]));
       await until(() => sent.length === before + 1);
-      await until(() => text(document.querySelector(".tx")).includes("Waiting for a block."));
+      await until(() => text(document.querySelector(".tx")).includes("This usually takes about 30 seconds."));
       // Longer than the five minutes that a transaction is followed for.
       vi.setSystemTime(Date.now() + 301_000);
       await until(() => text(document.querySelector(".tx")).includes("Still waiting"), "it times out");
     };
     await claim();
     expect(claims()).toEqual([true, true, true]);
-    await click(button("Check the chain again"));
+    await click(button("Check again"));
     await settle();
     expect(text(document.querySelector(".tx"))).toContain("Still waiting");
     expect(claims()).toEqual([true, true, true]);
@@ -405,8 +465,8 @@ it("sends nothing else after a timeout until the transaction was checked again o
     p1.matches[id(1)] = record({ state: "Expired", resolution: "Expired", white_lux: 0 });
     chain.receipts = { [TX_HASH]: { blockHeight: 1_060, err: null, callData: { contractId: CONTRACT, fnName: "claim", data: id(1) } } };
     chain.finalized = 1_060;
-    await click(button("Check the chain again"));
-    await until(() => text(document.querySelector(".tx .badge")) === "Final");
+    await click(button("Check again"));
+    await until(() => text(document.querySelector(".tx .badge")) === "Done");
     await until(() => claims().join() === "false,false");
     expect(sent).toHaveLength(1);
 

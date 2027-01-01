@@ -18,7 +18,7 @@ const seen: { account: string; payloadHex: string; signatureHex: string }[] = []
 beforeAll(async () => {
   schema = await createSchema();
   pages = await mkdtemp(join(tmpdir(), "duskchess-web-"));
-  await writeFile(join(pages, "index.html"), "<title>DuskChess</title>");
+  await writeFile(join(pages, "index.html"), "<title>Dusk.Chess</title>");
   await writeFile(join(pages, "app.js"), "export {};");
   const verifySignature = async (login: (typeof seen)[number]) => (seen.push(login), fakeVerifier(login));
   server = await startTestServer(schema.schema, { webDist: pages, allowedOrigins: [ORIGIN, SECOND] }, { verifySignature });
@@ -37,7 +37,10 @@ describe("a wallet login", () => {
   it("binds the account that signed our challenge, and shows it nowhere else", async () => {
     const client = await server.client();
     const asked = await challenge(client);
-    expect(asked).toMatchObject({ domain: "duskchess.test", uri: ORIGIN, chainId: "dusk:2" });
+    expect(asked).toMatchObject({
+      domain: "duskchess.test", uri: ORIGIN, chainId: "dusk:2",
+      statement: "Sign in to Dusk.Chess (testnet). This moves no funds.",
+    });
     expect(Date.parse(asked.expiresAt) - Date.parse(asked.issuedAt)).toBe(300_000);
     const account = newAccount();
     const signed = walletSigns(account, asked);
@@ -56,13 +59,11 @@ describe("a wallet login", () => {
   });
 
   it("builds the exact bytes dusk-core signs for that message", () => {
-    // Made with dusk-core 1.6.0: Transaction::moonlight(key 2, to itself, 0, 0, 1, 1, nonce 0, chain 0, memo).
-    // `chain-helper verify-auth` accepts this payload with the signature
-    // 81de0db87cb58dd57f21135943ec9c0cda11213900af6aa9ebc4774b5c2035294342f15b0254993762580a184fe8eee8.
+    // dusk-core 1.6.0 Moonlight layout: chain 0, key 2, five little-endian u64s (0, 0, 1, 1, 0), then the UTF-8 memo.
     const message = [
       "Dusk Connect SignAuth v1",
       `Account: ${ALICE}`,
-      "Statement: Log in to DuskChess (testnet). This moves no funds.",
+      "Statement: Sign in to Dusk.Chess (testnet). This moves no funds.",
       "URI: https://duskchess.test",
       "Chain ID: dusk:2",
       "Nonce: AAECAwQFBgcICQoLDA0ODxAREhMUFRYX",
@@ -70,8 +71,8 @@ describe("a wallet login", () => {
       "Expiration Time: 2027-01-01T00:05:00.000Z",
     ].join("\n");
     const payload = signAuthPayload(ALICE, message);
-    expect(payload).toHaveLength(1058);
-    expect(createHash("sha256").update(Buffer.from(payload, "hex")).digest("hex")).toBe("71b9c888dc2b2d811c7b2a69c28719cb63c4467ca22b53054e03f643fe0081ae");
+    expect(payload).toHaveLength(1062);
+    expect(createHash("sha256").update(Buffer.from(payload, "hex")).digest("hex")).toBe("f172216f90e7a626d4abdcf35cfbde0aac432da2f91697755918b0c72e7dc6c1");
   });
 
   it("signs the bytes of a transaction that can never be valid", () => {
@@ -315,7 +316,7 @@ describe("HTTP", () => {
       const reply = await fetch(server.url + path);
       return [reply.status, reply.headers.get("content-type")?.split(";")[0], await reply.text()];
     };
-    for (const path of ["/", "/join/7K3MQ9XV2C", "/licences?x=1"]) expect(await get(path)).toEqual([200, "text/html", "<title>DuskChess</title>"]);
+    for (const path of ["/", "/join/7K3MQ9XV2C", "/licences?x=1"]) expect(await get(path)).toEqual([200, "text/html", "<title>Dusk.Chess</title>"]);
     expect((await get("/app.js"))[2]).toBe("export {};");
     for (const path of ["/missing.js", "/api/nothing", "/../package.json", "/%2e%2e/package.json"]) expect((await get(path))[0]).toBe(404);
   });

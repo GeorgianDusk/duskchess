@@ -1,6 +1,11 @@
 {
 	# Space-separated IPv4 and IPv6 prefixes, maintained by the operator.
 	servers {
+		timeouts {
+			read_header 10s
+			read_body 15s
+			idle 1m
+		}
 		trusted_proxies static {$CLOUDFLARE_CIDRS}
 		trusted_proxies_strict
 		client_ip_headers CF-Connecting-IP
@@ -19,8 +24,18 @@
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	}
 
-	# Caddy handles the /ws upgrade and HTTPS redirect automatically.
+	# Fastify limits HTTP bodies to 8 KiB. Upgraded frames have their own 4 KiB limit.
+	request_body {
+		max_size 64KB
+	}
+
+	# Keep automatic HTTP-01 on port 80. The edge owns www and exempts ACME on the apex.
+	# The upstream timeout ends at the response headers so long games can keep their socket.
 	reverse_proxy 127.0.0.1:8080 {
+		transport http {
+			dial_timeout 3s
+			response_header_timeout 30s
+		}
 		header_up -Forwarded
 		header_up -Fly-Client-IP
 		header_up -CF-Connecting-IP

@@ -55,7 +55,7 @@ export function parseDuskInput(raw: string, maxLux?: bigint | null): { ok: true;
   if (fraction.length > 9) return no("Use at most 9 decimal places.");
   const lux = BigInt(whole + fraction.padEnd(9, "0"));
   if (lux === 0n) return no("Enter an amount above 0.");
-  if (maxLux && lux > maxLux) return no(`Max entry on this contract is ${duskText(maxLux)}.`);
+  if (maxLux && lux > maxLux) return no(`Max entry is ${duskText(maxLux)}.`);
   if (lux > MAX_STAKE_LUX) return no(`Max entry is ${duskText(MAX_STAKE_LUX)}.`);
   return { ok: true, lux };
 }
@@ -82,7 +82,8 @@ const HOW: readonly string[] = [
   "by the 50-move rule",
   "by agreement",
   "on time, because the other side can’t checkmate",
-  "at the 600-move limit",
+  // 600 single turns, which is 300 moves the way players count them.
+  "at the 300-move limit",
   `because the first move wasn’t made in ${FIRST_MOVE_MS / 1_000} seconds`,
   "because the server was down for too long",
 ];

@@ -28,7 +28,9 @@ const TYPES: Readonly<Record<string, string>> = {
   ".css": "text/css",
   ".svg": "image/svg+xml",
   ".jpg": "image/jpeg",
+  ".png": "image/png",
   ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
   ".wasm": "application/wasm",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
@@ -70,7 +72,7 @@ export async function serveApp(dist?: string): Promise<{ url: string; close(): v
   const server = createServer((request, reply) => {
     const { pathname } = new URL(request.url ?? "/", "http://localhost");
     const name = pathname.slice(1) || "index.html";
-    const page = extname(name) === "";
+    const page = extname(name) === "" || name === "index.html";
     const file = files(page ? "index.html" : name);
     if (!file) return void reply.writeHead(404).end();
     const html = page ? Buffer.from(file).toString("utf8") : null;

@@ -31,10 +31,10 @@ const staticHost = async (dist: string, folder: string) => {
   return { ...host, missing };
 };
 
-test("K12: every server is gone after funding, and both stakes come back", async ({ stage }) => {
+test("K12: every server is gone after funding, and both entries come back", async ({ stage }) => {
   const server = await stage.stakedServer();
   const seated = await sitDownForAStake(stage, server);
-  await deposit(stage, seated);
+  const matchId = await deposit(stage, seated);
   await play(seated.white, seated.black, MATE.slice(0, 2));
 
   // The game server, the signer and the engine. Only a Dusk node and the players' own browsers are left.
@@ -52,31 +52,65 @@ test("K12: every server is gone after funding, and both stakes come back", async
 
   const host = await staticHost(stage.webDist, "/duskchess/");
   const { white: alice, black: bob } = seated;
-  const escrow = (player: Player) => player.page.getByRole("region", { name: "Phase 1 escrow" });
+  const current = (player: Player) => player.page.getByRole("region", { name: "Current matches" });
+  const empty = "Nothing to claim for this wallet.";
   for (const player of [alice, bob]) {
     player.requested.length = 0;
     await player.goto(`${host.url}/duskchess/recover.html`);
-    await expect(player.page.getByRole("heading", { name: "Recover your stake" })).toBeVisible();
+    await expect(player.page).toHaveTitle("Get your $DUSK back · Dusk.Chess");
+    await expect(player.page.getByRole("heading", { name: "Get your $DUSK back" })).toBeVisible();
+    await expect(player.page.getByText("Advanced", { exact: true })).toBeVisible();
+    await expect(player.page.getByLabel("Dusk node")).toBeHidden();
     await player.expectDarkWithDisclaimer();
     if (player.device === "phone") await player.expectNoSidewaysScroll();
     await player.connectWallet();
     // Before the deadline there is nothing to press.
-    await expect(escrow(player).getByRole("heading", { name: /^Refund opens in \d+ blocks/ })).toBeVisible();
-    await expect(player.button("Expire match")).toHaveCount(0);
+    await expect(current(player).getByRole("heading", { name: /^Refund opens in ~\d+ (?:s|min|h(?: \d+ min)?)$/ })).toBeVisible();
+    await expect(player.page.getByRole("region", { name: "Older matches" })).toContainText(empty);
+    await expect(player.button("Close match")).toHaveCount(0);
     await expect(player.button("Claim")).toHaveCount(0);
   }
 
   chain.advanceTo(match!.settlementDeadline);
-  const send = async (player: Player, name: string, title: string): Promise<void> => {
-    await player.press(player.button(name));
+  const expectDone = async (player: Player, title: string, walletTitle: string): Promise<void> => {
     await expect(transaction(player).getByRole("heading")).toHaveText(title);
-    await expect(transaction(player).locator(".badge")).toHaveText("Final");
+    await expect(transaction(player).locator(".badge")).toHaveText("Done");
+    expect(player.wallet!.approved.at(-1)?.params).toMatchObject({ display: { title: walletTitle } });
   };
-  for (const player of [alice, bob]) await expect(player.button("Expire match")).toBeEnabled();
-  await send(alice, "Expire match", "Expire match");
+  for (const player of [alice, bob]) {
+    await expect(current(player).getByRole("heading", { name: "Refund ready" })).toBeVisible();
+    await expect(player.button("Close match")).toBeEnabled();
+  }
+  // The close reaches a block but takes longer than the page's five-minute wait. Checking again must not send it twice.
+  chain.holdFinality();
+  const now = Date.now();
+  await alice.page.clock.setFixedTime(now);
+  await alice.press(alice.button("Close match"));
+  await expect(transaction(alice).locator(".badge")).toHaveText("Confirming");
+  await alice.page.clock.setFixedTime(now + 301_000);
+  await expect(transaction(alice).locator(".badge")).toHaveText("Still waiting");
+  const close = chain.sentBy(ALICE).at(-1)!;
+  expect(close.tx.fnName).toBe("expire");
+  chain.releaseFinality();
+  await expect.poll(() => chain.finalized).toBeGreaterThanOrEqual(close.blockHeight);
+  await alice.press(alice.button("Check again"));
+  await expectDone(alice, "Close match", "Close Dusk.Chess match");
   expect(match).toMatchObject({ state: "Expired", resolution: "Expired" });
-  await Promise.all([alice, bob].map((player) => send(player, "Claim", "Claim payout")));
-  for (const player of [alice, bob]) await expect(escrow(player)).toContainText("No match here holds DUSK for this account.");
+  const claim = async (player: Player): Promise<void> => {
+    await player.press(player.button("Claim"));
+    await expectDone(player, "Claim payout", "Claim your $DUSK from Dusk.Chess");
+  };
+  await Promise.all([alice, bob].map(claim));
+  for (const player of [alice, bob]) await expect(current(player)).toContainText(empty);
+
+  // A paid match disappears from the wallet list but can still be checked by ID.
+  await alice.press(alice.page.getByText("Advanced", { exact: true }));
+  await expect(alice.page.getByRole("heading", { name: "Connection" })).toBeVisible();
+  await expect(alice.page.getByLabel("Dusk node")).toHaveValue(PUBLIC_NODE);
+  await expect(alice.page.getByRole("heading", { name: "Contracts" })).toBeVisible();
+  await alice.page.getByLabel("Match ID").fill(matchId);
+  await alice.press(alice.button("Look up"));
+  await expect(alice.page.getByRole("heading", { name: "All paid out" })).toBeVisible();
 
   expect(match).toMatchObject({ state: "Claimed", whiteLux: 0n, blackLux: 0n });
   expect([wonBy(stage, ALICE), wonBy(stage, BOB)]).toEqual([0n, 0n]);

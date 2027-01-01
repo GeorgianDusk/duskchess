@@ -98,7 +98,7 @@ describe("the ready-check", () => {
     const { server } = await open(matchView({ kind: "STAKED", phase: "READY_CHECK", readyDeadline: Date.now() + 9_500 }));
     expect(button("I’m ready").disabled).toBe(true);
     expect(button("Not now").disabled).toBe(false);
-    expect(text(document.querySelector(".ready"))).toContain("The server hasn’t said what the entry is");
+    expect(text(document.querySelector(".ready"))).toContain("Loading the entry amount…");
     await click(button("I’m ready"));
     expect(server.sent("match.ready_check")).toEqual([]);
     await server.push("match.ready_check", { matchId: MATCH, deadline: Date.now() + 9_000, stakeLux: "1000000000", time: "3+0" });
@@ -130,11 +130,11 @@ describe("the first deposit", () => {
   });
 
   it.each<[string, Partial<EscrowView>, RegExp]>([
-    ["a match ID that isn't derived from these players", { escrowMatchId: "44".repeat(32) }, /match ID doesn’t belong/],
-    ["a match ID one bit off", { escrowMatchId: GOLDEN_MATCH_ID.replace(/0$/, "1") }, /match ID doesn’t belong/],
-    ["another salt", { salt: "34".repeat(32) }, /match ID doesn’t belong/],
-    ["an account that isn't one", { opponentAccount: "nobody" }, /must be a public Dusk account/],
-    ["your own account as the opponent", { opponentAccount: WHITE }, /own account/],
+    ["a match ID that isn't derived from these players", { escrowMatchId: "44".repeat(32) }, /match details don’t add up/],
+    ["a match ID one bit off", { escrowMatchId: GOLDEN_MATCH_ID.replace(/0$/, "1") }, /match details don’t add up/],
+    ["another salt", { salt: "34".repeat(32) }, /match details don’t add up/],
+    ["an account that isn't one", { opponentAccount: "nobody" }, /match details don’t add up/],
+    ["your own account as the opponent", { opponentAccount: WHITE }, /match details don’t add up/],
   ])("refuses %s before the wallet hears of it", async (_, change, why) => {
     const { server, sent } = await open(staked({}, change));
     await until(() => text().includes("Don’t deposit into this match"));
@@ -147,7 +147,7 @@ describe("the first deposit", () => {
 
   it("refuses a contract that this build doesn't know", async () => {
     const { sent } = await open(staked({}, { contractId: "ab".repeat(32) }));
-    expect(text()).toContain("This match uses a contract this page doesn’t know");
+    expect(text(document.querySelector(".staked .notice.danger"))).toBe("We couldn’t verify this match.Don’t deposit. Reload the page.");
     expect(hasButton("Deposit 1 $DUSK")).toBe(false);
     expect(sent).toHaveLength(0);
   });
@@ -217,14 +217,36 @@ describe("the second deposit", () => {
   });
 
   it.each([
-    ["isn't there", null, /doesn’t show your opponent’s deposit/],
-    ["has another stake", { ...CREATED, stake_lux: 2_000_000_000 }, /other players, colours or entries/],
-    ["names another opponent", { ...CREATED, black: OUTSIDER }, /other players, colours or entries/],
-    ["has the colours the other way round", { ...CREATED, white: BLACK, black: WHITE, creator_side: "Black" }, /other players, colours or entries/],
-  ])("isn't offered when the match on chain %s", async (_, match, why) => {
+    ["has another stake", { ...CREATED, stake_lux: 2_000_000_000 }],
+    ["names another opponent", { ...CREATED, black: OUTSIDER }],
+    ["has the colours the other way round", { ...CREATED, white: BLACK, black: WHITE, creator_side: "Black" }],
+  ])("isn't offered when the match on chain %s", async (_, match) => {
     const { sent } = await open(view(), { account: BLACK, chain: onChain(match) });
     await until(() => text().includes("Don’t deposit into this match"));
-    expect(text()).toMatch(why);
+    expect(text()).toContain("The match details don’t add up. Don’t deposit.");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("waits without an alarm while the first one isn't there yet, and is offered as soon as it is", async () => {
+    const chain = onChain(null, { height: 1_000 });
+    const { sent } = await open(view(), { account: BLACK, chain });
+    await until(() => text().includes("Waiting for opponent’s deposit"));
+    expect(text(document.querySelector(".staked .notice.neutral"))).toBe("Waiting for opponent’s depositYour opponent’s deposit is still confirming. Wait a moment.");
+    expect(document.querySelector(".staked .notice.danger")).toBeNull();
+    expect(text()).not.toContain("Don’t deposit");
+    expect(hasButton("Deposit 1 $DUSK")).toBe(false);
+    chain.escrows[CONTRACT]!.matches = { [GOLDEN_MATCH_ID]: record(CREATED) };
+    chain.height = 1_001;
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    await until(() => hasButton("Deposit 1 $DUSK") && !button("Deposit 1 $DUSK").disabled);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("is refused while the contract can't be read, because then nothing vouches for the match", async () => {
+    const { sent } = await open(view(), { account: BLACK, chain: onChain(CREATED, { height: 1_000, contractDown: true }) });
+    await until(() => text().includes("We couldn’t verify this match. Don’t deposit. Reload the page."));
+    expect(hasButton("Deposit 1 $DUSK")).toBe(false);
+    expect(text(document.querySelector(".staked .notice.danger"))).not.toMatch(/contract/i);
     expect(sent).toHaveLength(0);
   });
 });
@@ -240,13 +262,14 @@ describe("the funding proof", () => {
   });
 
   it.each([
-    ["isn't in a block", {}, 1_005, "Not final yet"],
-    ["isn't final", { [TX_HASH]: receipt }, 999, "Not final yet"],
-    ["failed", { [TX_HASH]: { ...receipt, err: "Panic: JoinClosed" } }, 1_005, "Not funded"],
-    ["joined another match", { [TX_HASH]: { ...receipt, callData: { ...receipt.callData, data: GAME_HASH } } }, 1_005, "Not funded"],
+    ["isn't in a block", {}, 1_005, "Confirming"],
+    ["isn't final", { [TX_HASH]: receipt }, 999, "Confirming"],
+    ["failed", { [TX_HASH]: { ...receipt, err: "Panic: JoinClosed" } }, 1_005, "Not confirmed"],
+    ["joined another match", { [TX_HASH]: { ...receipt, callData: { ...receipt.callData, data: GAME_HASH } } }, 1_005, "Not confirmed"],
   ])("is withheld while the join %s, whatever the server says", async (_, receipts, finalized, badge) => {
     await open(live, { chain: onChain({}, { transactions: () => [join], receipts, finalized }) });
     await until(() => text(document.querySelector(".proof")).includes(badge));
+    if (badge === "Not confirmed") expect(text(document.querySelector(".proof"))).toContain("We couldn’t confirm both entries, so the prize may not be paid.");
     expect(text()).not.toContain("Deposits confirmed");
     expect(text()).not.toContain("Deposits final");
   });
@@ -310,6 +333,7 @@ describe("after a staked game", () => {
   ] as const)("shows the way to the payout at %s", async (step, marks, said) => {
     await show(ended({ settlement: step && settlement({ step, outcome: step === "PAYOUT" || step === "DONE" ? "WhiteWin" : null }) }), {});
     expect(steps()).toEqual(marks);
+    expect([...document.querySelectorAll('[aria-label="Payout"] .step-name')].map(text)).toEqual(["Fair-play check", "Result", "Paid out"]);
     expect(line()).toBe(said);
     expect(document.querySelectorAll('[aria-label="Payout"] [aria-current="step"]')).toHaveLength(step === "DONE" ? 0 : 1);
   });
@@ -433,7 +457,7 @@ describe("after a staked game", () => {
     const at = (height: bigint) =>
       selfService({ view: ended() as MatchView & { escrow: EscrowView }, match: record({}), account: WHITE, height });
     expect(at(1_059n)).toBeNull();
-    expect(at(1_060n)).toMatchObject({ action: { fn: "expire" }, label: "Expire match" });
+    expect(at(1_060n)).toMatchObject({ action: { fn: "expire" }, label: "Close match" });
   });
 });
 
@@ -610,7 +634,7 @@ describe("wallet sign-in", () => {
       domain: "localhost:3000",
       uri: "http://localhost:3000",
       nonce: "nonce-1",
-      statement: "Log in to DuskChess (testnet). This moves no funds.",
+      statement: "Sign in to Dusk.Chess (testnet). This moves no funds.",
       issuedAt: "2026-12-31T00:00:00.000Z",
       expiresAt: "2026-12-31T00:05:00.000Z",
     });

@@ -57,7 +57,7 @@ export const OUTCOME_CODES = { WhiteWin: 1, BlackWin: 2, Draw: 3, Void: 4 } as c
 export type Outcome = keyof typeof OUTCOME_CODES;
 
 export type Attested = Readonly<{ contractId: string; matchId: string; white: string; black: string; stakeLux: bigint; gameHash: string }>;
-/** The 317-byte attestation defined in crates/escrow-types. Without an outcome it is the message that commits a game hash. */
+/** The 317 bytes of the escrow spec §8. Without an outcome it is the message that commits a game hash. */
 export const attestation = (a: Attested, outcome: Outcome | null): Buffer =>
   Buffer.concat([
     Buffer.from(outcome ? "DUSKCHESS_ESCROW_V1" : "DUSKCHESS_VERIFY_V1", "ascii"),

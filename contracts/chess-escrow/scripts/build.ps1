@@ -54,7 +54,7 @@ foreach ($name in 'chess_escrow.opt.wasm','chess_escrow_data_driver.wasm') {
     }
 }
 
-# Update the web app's Phase 1 driver without overwriting the archived Phase 0 driver.
+# Sync the Phase 1 compiled driver into apps/web static assets (never overwriting archived Phase 0 spike).
 $webPublicDir = Resolve-Path '..\..\apps\web\public' -ErrorAction SilentlyContinue
 if ($webPublicDir -and -not $SkipSpikeSync) {
     $dstDir = Join-Path $webPublicDir.Path 'drivers'

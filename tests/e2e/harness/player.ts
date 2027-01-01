@@ -4,9 +4,9 @@ import { expect, type Browser, type BrowserContext, type Locator, type Page } fr
 import { FROM_PAGE } from "./node.ts";
 import { PUBLIC_NODE, type TestWallet } from "./wallet.ts";
 
-/** DC-01 with the DC-13 display name. Written out here so a change in the app shows up. */
+/** DC-16 amendment. Written out here so a change in the app shows up. */
 export const DISCLAIMER =
-  "Dusk.Chess is a personal project by George. It is not an official Dusk product. Testnet only (dusk:2): test-DUSK has no value.";
+  "Dusk.Chess is an independent app built on Dusk. Not an official Dusk product. Testnet only (dusk:2): test-DUSK has no value.";
 
 /** A page with its styles in any theme (DC-16): opaque, and red, green and blue all below 40 of 255. No light page is. */
 export const DARK = /^rgb\((?:[1-3]?\d, ){2}[1-3]?\d\)$/;
@@ -131,6 +131,10 @@ export class Player {
     expect(look).toEqual({ scheme: "dark", background: expect.stringMatching(DARK), prefersLight: true });
     const notice = this.page.locator("footer p");
     await expect(notice).toHaveText(DISCLAIMER);
+    for (const name of ["Main", "Footer"]) {
+      const nav = this.page.getByRole("navigation", { name });
+      await expect(nav.getByRole("link", { name: "Refunds", exact: true })).toBeVisible();
+    }
     await expect(async () => {
       await notice.scrollIntoViewIfNeeded();
       // Not 1, because a phone scrolls to fractions of a pixel.

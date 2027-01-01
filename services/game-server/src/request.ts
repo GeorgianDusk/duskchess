@@ -1,6 +1,16 @@
 /** What a request says about itself: its path, who sent it, and what of that may go into the log. */
 import type { FastifyRequest } from "fastify";
-import { BlockList, isIP } from "node:net";
+import { BlockList, isIP, isIPv6 } from "node:net";
+
+/** Validate the HTTP authority itself, independently of any forwarding headers. */
+export function validHost(host: string | undefined): host is string {
+  if (!host || host.length > 260) return false;
+  const parts = /^(?:\[([a-f0-9:.]+)\]|([a-z0-9.-]+))(?::(\d{1,5}))?$/i.exec(host);
+  if (!parts || (parts[3] && (Number(parts[3]) < 1 || Number(parts[3]) > 65535))) return false;
+  if (parts[1]) return isIPv6(parts[1]);
+  const name = parts[2]!.replace(/\.$/, "");
+  return name.length <= 253 && name.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+}
 
 /**
  * The path as the router reads it. It decodes `/%61pi/session` to `/api/session` before it looks for a route, so

@@ -12,6 +12,8 @@ export const LIMITS = {
   move: per(10, 1_000, 20),
   other: per(30, 10_000),
   http: per(30, 10_000),
+  /** Health checks may wait on the node. Leave a separate allowance for normal API calls. */
+  health: per(60, 60_000, 20),
   wsUpgrade: per(30, 60_000),
   /** New sessions only. Coming back with a cookie costs nothing here. */
   sessionCreateIp: per(30, 600_000),

@@ -119,25 +119,25 @@ function tooLate(deadline: bigint, height: bigint, what: string): string | null 
   const left = blocksLeft(deadline, height);
   if (left === 0n) return `${what} closed at block ${deadline}.`;
   if (left <= DEADLINE_SAFETY_BUFFER_BLOCKS) {
-    return `${what} closes in ${plural(left)}. A transaction sent now could land too late and burn its gas.`;
+    return `${what} closes in ${plural(left)}. If you send now, you could miss the deadline and still pay the network fee.`;
   }
   return null;
 }
 
 function fundingRoom(action: Extract<EscrowAction, { stakeLux: bigint }>, status: EscrowStatus): Verdict {
   const { stakeLux } = action;
-  if (stakeLux <= 0n) return no("The stake must be more than zero.");
+  if (stakeLux <= 0n) return no("The entry must be more than zero.");
   if (status.maxStakeLux > 0n && stakeLux > status.maxStakeLux) {
-    return no(`The stake can be at most ${formatDusk(status.maxStakeLux)}.`);
+    return no(`The entry can be at most ${formatDusk(status.maxStakeLux)}.`);
   }
   const pot = 2n * stakeLux;
-  if (pot > U64_MAX) return no("The prize is too large for the escrow.");
+  if (pot > U64_MAX) return no("The prize is too large. Choose a smaller entry.");
   // Creation checks room for both seats. At join the first deposit is already locked.
   const projected = status.totalLockedLux + (action.fn === "create_match" ? pot : stakeLux);
   if (status.maxTotalLockedLux > 0n && projected > status.maxTotalLockedLux) {
-    return no(`The escrow holds ${formatDusk(status.totalLockedLux)} of its ${formatDusk(status.maxTotalLockedLux)} cap, so this stake doesn't fit.`);
+    return no(`This entry would exceed the limit. The contract already holds ${formatDusk(status.totalLockedLux)} of its ${formatDusk(status.maxTotalLockedLux)} cap.`);
   }
-  return projected > U64_MAX ? no("The escrow cannot hold this much DUSK.") : OK;
+  return projected > U64_MAX ? no("The contract cannot hold this much DUSK.") : OK;
 }
 
 function rules(action: EscrowAction, { match, status, height, account }: ActionContext): Verdict {
@@ -159,7 +159,7 @@ function rules(action: EscrowAction, { match, status, height, account }: ActionC
       if (match.state !== "Created") return no("This match is no longer waiting for an opponent.");
       if (account !== opponentOf(match)) return no("Only the opponent named in this match can join it.");
       if (status.paused) return no("New funding is paused.");
-      if (match.stakeLux !== action.stakeLux) return no("The stake on chain differs from the one you were shown.");
+      if (match.stakeLux !== action.stakeLux) return no("The entry on chain differs from the one you were shown.");
       const late = tooLate(match.joinDeadline, height, "Joining");
       if (late) return no(late);
       return fundingRoom(action, status);
@@ -183,7 +183,7 @@ function rules(action: EscrowAction, { match, status, height, account }: ActionC
     case "expire": {
       const deadline = expiryHeight(match);
       if (deadline === null) return no("This match is already finished.");
-      return height >= deadline ? OK : no(`This match can be expired from block ${deadline}, in ${plural(deadline - height)}.`);
+      return height >= deadline ? OK : no(`You can close this match in ${plural(deadline - height)}, at block ${deadline}.`);
     }
     case "claim":
     case "claim_for": {
@@ -209,7 +209,7 @@ export function evaluateAction(given: EscrowAction, context: ActionContext): Ver
   const needed = (depositOf(action) ?? 0n) + DEFAULT_GAS_LIMIT * DEFAULT_GAS_PRICE;
   return context.balanceLux >= needed
     ? OK
-    : no(`This needs up to ${formatDusk(needed)}, gas included. Your public balance is ${formatDusk(context.balanceLux)}.`);
+    : no(`This needs up to ${formatDusk(needed)}, including the network fee. Your public balance is ${formatDusk(context.balanceLux)}.`);
 }
 
 /**
@@ -256,14 +256,14 @@ export function effectVisible(
 const PANICS: readonly (readonly [code: string, meaning: string])[] = [
   ["DepositRejected", "The transfer contract refused the deposit."],
   ["PayoutRejected", "The transfer contract refused the payout."],
-  ["StakeOutOfRange", "The stake is outside the allowed range."],
-  ["ContractCapExceeded", "The escrow has no room for this deposit."],
-  ["TvlCap", "The escrow is full: this stake would go over its cap."],
+  ["StakeOutOfRange", "The entry is outside the allowed range."],
+  ["ContractCapExceeded", "This deposit would exceed the contract limit."],
+  ["TvlCap", "This entry would exceed the contract limit."],
   ["SelfMatch", "A player can't play against their own account."],
   ["NotOpponent", "This account isn't the named opponent."],
   ["NotCreator", "This account didn't create the match."],
   ["NotPlayer", "That account isn't a player in this match."],
-  ["NotOwner", "Only the account that deployed the escrow can do this."],
+  ["NotOwner", "Only the account that deployed the contract can do this."],
   ["MatchExists", "A match with this ID already exists."],
   ["UnknownMatch", "The contract has no match with this ID."],
   ["WrongState", "The match had already moved on."],
@@ -274,8 +274,8 @@ const PANICS: readonly (readonly [code: string, meaning: string])[] = [
   ["GameHashMismatch", "The game hash differs from the committed one."],
   ["NotClaimable", "The match isn't in a state that pays out."],
   ["NothingToClaim", "Nothing is left to claim for that player."],
-  ["DirectCallOnly", "The escrow only accepts calls sent directly by an account."],
-  ["PublicAccountOnly", "The escrow only accepts public accounts."],
+  ["DirectCallOnly", "The contract only accepts calls sent directly by an account."],
+  ["PublicAccountOnly", "Use a public Dusk address."],
   ["Paused", "New funding is paused."],
 ];
 

@@ -1,0 +1,40 @@
+# Dusk.Chess
+
+> Dusk.Chess is an independent chess app for the browser, built on Dusk. Play casual games free without a wallet, or challenge a friend 1v1 for $DUSK held in non-custodial escrow on Dusk Testnet (`dusk:2`). There is no Dusk.Chess fee.
+
+Dusk.Chess is not an official Dusk product and is not affiliated with the Dusk Foundation. It runs on testnet only, and test-DUSK has no value.
+
+What it offers:
+
+- **Casual games:** free, with no wallet. Open a table, join one from the lobby or share an invite link. Time controls are 1+0, 2+1, 3+0, 5+0 and 10+0.
+- **1v1 games for $DUSK:** invite a friend and choose an entry. Both players sign in with Dusk Wallet and deposit the same entry into a smart contract on Dusk Testnet.
+- **No Dusk.Chess fee:** the winner receives both entries. A draw or a void game refunds both players. The Dusk network fee is separate.
+- **Practice:** try openings and endgames on a local board, step through the moves and copy the PGN.
+- **Looks:** seven dark themes, seven boards and six piece sets.
+
+How a result is decided and checked:
+
+- The game server enforces the rules of chess and runs the clocks.
+- After a game, the player's browser replays every move and clock from the game record and checks the record against its hash. For $DUSK games it also compares that hash with the one on chain, once it is there.
+- Stockfish reviews $DUSK games for engine use after they end. It runs on the server as a separate program.
+- A referee service checks the record and signs the result. The contract verifies that signature and can pay only the two recorded players. The contract itself does not replay the chess game.
+
+If Dusk.Chess goes offline during a $DUSK game:
+
+- The funds stay in the contract. After the match's deadline, anyone can close it, and both players can claim their entries back.
+- The refunds page is hosted separately and needs a Dusk node and a wallet, not the game server.
+- A player who created a match can cancel it before the opponent deposits.
+
+## Pages
+
+- [Play](https://duskchess.com/): the lobby, with open tables and live games
+- [Practice](https://duskchess.com/practice): a free practice board
+- [Profile](https://duskchess.com/profile): name, avatar, themes, boards and pieces
+- [Licences](https://duskchess.com/licences): the open-source work inside the app
+- [Refunds](https://recover.duskchess.com): claim an entry or a prize from a $DUSK match that stopped early or didn't pay out
+
+## Source
+
+- [GitHub repository](https://github.com/GeorgianDusk/duskchess): the public source code, under Apache-2.0
+- [Architecture](https://github.com/GeorgianDusk/duskchess/blob/main/docs/phase1-architecture.md): how the server, referee and escrow contract work together
+- [Threat model](https://github.com/GeorgianDusk/duskchess/blob/main/docs/phase1-threat-model.md): what can go wrong, and what protects players

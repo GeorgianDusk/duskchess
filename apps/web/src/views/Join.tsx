@@ -172,7 +172,7 @@ export function Join({ code }: { code: string }) {
         <>
           {paused ? <Notice tone="warning" title="New $DUSK games are paused" /> : null}
           <WalletGate>{button}</WalletGate>
-          <p className="hint">Requires {stakeText(invite.stakeLux)} + ~0.06 $DUSK gas. Approved in the next step.</p>
+          <p className="hint">You’ll need {stakeText(invite.stakeLux)} + ~0.06 $DUSK network fee. You approve it in the next step.</p>
         </>
       ) : (
         button
@@ -182,7 +182,7 @@ export function Join({ code }: { code: string }) {
           {action.error}
         </p>
       ) : null}
-      {online ? null : <p className="reconnecting">Connecting to the game server…</p>}
+      {online ? null : <p className="reconnecting">Connecting…</p>}
     </section>
   );
 }

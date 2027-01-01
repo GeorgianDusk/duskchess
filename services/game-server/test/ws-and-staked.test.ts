@@ -22,7 +22,7 @@ const stateOf = async ({ creator, matchId }: Table) => {
 const lastError = (client: Client) => client.last("error")?.d.code;
 
 it("derives the match ID the contract derives", () => {
-  // Matches the golden vector in crates/escrow-types/tests/vectors.rs.
+  // The golden vector in phase0-escrow-spec.md §8.
   expect(deriveMatchId("ce".repeat(32), ALICE, "33".repeat(32))).toBe("09f0af4f03b7558bb41bab053cc5c3bd3043af7846d55612b7fc8e6da8752620");
 });
 

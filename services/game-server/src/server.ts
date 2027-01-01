@@ -30,10 +30,10 @@ import { Hub, type Conn } from "./hub.ts";
 import { Cooldowns, FRAMES, hasRoom, RateLimiter, TokenBucket } from "./limits.ts";
 import { Lobby } from "./lobby.ts";
 import { matchTopic, MatchManager } from "./match-manager.ts";
-import { clientAddresses, pathOf, requestForLog, safeUrl } from "./request.ts";
+import { clientAddresses, pathOf, requestForLog, safeUrl, validHost } from "./request.ts";
 import { MAX_OUTAGE_MS } from "./rules.ts";
 import { marginProblem, SettlementWorker, type WorkerTiming } from "./settlement-worker.ts";
-import { cachePolicy, contentSecurityPolicy, openSite } from "./site.ts";
+import { contentSecurityPolicy, isPrivatePage, openSite, pageRoute, staticHeaders } from "./site.ts";
 import { DELAY_SECONDS, Spectators, type Frame } from "./spectators.ts";
 import {
   addUserReport,
@@ -134,7 +134,6 @@ export async function startServer(config: ServerConfig, services: Services = {})
     // A path that can't be decoded reaches no route and no hook, so it gets its headers here.
     frameworkErrors: (error, request, reply) => {
       harden(reply);
-      reply.header("cache-control", "no-store");
       return fail(error, request, reply);
     },
   });
@@ -385,8 +384,13 @@ export async function startServer(config: ServerConfig, services: Services = {})
     activeMatchId: session.active_match_id,
     openSeek: lobby.openSeekOf(session.id),
   });
-  const refuse = (reply: FastifyReply, code: number, error: HttpError["error"], retryAfterMs?: number) =>
-    reply.code(code).send({ error, ...(retryAfterMs ? { retryAfterMs } : {}) } satisfies HttpError);
+  const noIndex = { "x-robots-tag": "noindex, nofollow" };
+  const noStore = { ...noIndex, "cache-control": "no-store" };
+  const refuse = (reply: FastifyReply, code: number, error: HttpError["error"], retryAfterMs?: number) => {
+    if (retryAfterMs) reply.header("retry-after", Math.ceil(retryAfterMs / 1_000));
+    return reply.headers(noStore).code(code).send({ error, ...(retryAfterMs ? { retryAfterMs } : {}) } satisfies HttpError);
+  };
+  const allowedHosts = new Set(config.allowedOrigins.map((origin) => new URL(origin).host));
   const originAllowed = (origin: string | undefined): boolean => origin !== undefined && config.allowedOrigins.includes(origin);
   /** Which of our addresses the visitor is on. Browsers leave `Origin` out of a same-origin GET, but always send `Host`. */
   const originOf = ({ headers }: FastifyRequest): string | null => {
@@ -402,7 +406,7 @@ export async function startServer(config: ServerConfig, services: Services = {})
   /** For every answer there is, whatever its status. */
   function harden(reply: FastifyReply): void {
     reply.headers({
-      "content-security-policy": site?.page().policy ?? policyWithoutPage,
+      "content-security-policy": policyWithoutPage,
       "x-frame-options": "DENY",
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",
@@ -431,8 +435,36 @@ export async function startServer(config: ServerConfig, services: Services = {})
 
   app.addHook("onRequest", async (request, reply) => {
     harden(reply);
-    if (!request.routeOptions.url?.startsWith("/api/") && !pathOf(request.url).startsWith("/api/")) return;
-    reply.header("cache-control", "no-store");
+    const path = pathOf(request.url);
+    const host = request.raw.headers.host;
+    if (!validHost(host)) return refuse(reply, 400, "BAD_REQUEST");
+    // Caddy preserves the public Host. Local service checks go straight to the loopback listener.
+    if (config.production && config.proxyTrust === "caddy" && path !== "/healthz" && !allowedHosts.has(host.toLowerCase().replace(/:443$/, ""))) {
+      return refuse(reply, 403, "BAD_ORIGIN");
+    }
+    const route = request.routeOptions.url;
+    if (request.ws && route !== "/ws") return refuse(reply, 404, "NOT_FOUND");
+    if (route === "/ws" || route === "/healthz") {
+      reply.headers(noStore);
+      if (route === "/healthz") {
+        const wait = limiter.take("health", networkOf(addresses.of(request)));
+        if (wait > 0) return refuse(reply, 429, "RATE_LIMITED", wait);
+      }
+      return;
+    }
+    if (!route?.startsWith("/api/") && !path.startsWith("/api/")) {
+      if (path === "/recover.html") reply.headers(noIndex);
+      if (site && (request.method === "GET" || request.method === "HEAD")) {
+        const page = pageRoute(path);
+        if (page) {
+          if (isPrivatePage(page)) reply.headers(noIndex);
+          const { html, policy } = site.page(page);
+          return reply.headers({ "content-security-policy": policy, "cache-control": "no-cache" }).type("text/html; charset=utf-8").send(html);
+        }
+      }
+      return;
+    }
+    reply.headers(noStore);
     const { origin } = request.headers;
     // Browsers send Origin with both POST and PATCH.
     const mustSay = config.production && (request.method === "POST" || request.method === "PATCH");
@@ -450,6 +482,7 @@ export async function startServer(config: ServerConfig, services: Services = {})
       preValidation: async (request, reply) => {
         // Browsers always send Origin here, so a page on another site can't use this visitor's cookie.
         if (!originAllowed(request.headers.origin)) return refuse(reply, 403, "BAD_ORIGIN");
+        if (!request.ws) return refuse(reply, 404, "NOT_FOUND");
         // Before the database is asked anything, because reconnecting costs the client next to nothing.
         const ip = networkOf(addresses.of(request));
         const wait = limiter.take("wsUpgrade", ip);
@@ -658,22 +691,14 @@ export async function startServer(config: ServerConfig, services: Services = {})
     await app.register(fastifyStatic, {
       root: site.root,
       wildcard: true,
+      index: false,
+      dotfiles: "ignore",
       setHeaders: (reply, path) => {
-        const policy = cachePolicy(site.root, path);
-        if (policy) reply.header("cache-control", policy);
+        reply.headers(staticHeaders(site.root, path));
       },
     });
   }
-  app.setNotFoundHandler((request, reply) => {
-    const path = pathOf(request.url);
-    // The page's own router handles paths such as /join/:code.
-    if (!site || request.method !== "GET" || /^\/(?:api|ws)(?:\/|$)/.test(path) || /\.\w+$/.test(path)) {
-      // The next build may have it, so nothing in between may remember that this one didn't.
-      return refuse(reply.header("cache-control", "no-store"), 404, "NOT_FOUND");
-    }
-    const { html, policy } = site.page();
-    return reply.headers({ "content-security-policy": policy, "cache-control": "no-cache" }).type("text/html; charset=utf-8").send(html);
-  });
+  app.setNotFoundHandler((_request, reply) => refuse(reply, 404, "NOT_FOUND"));
 
   // ------------------------------------------------------------ running
 

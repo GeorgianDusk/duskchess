@@ -1,5 +1,5 @@
 //! Scenario and adversarial tests against the optimised escrow WASM and the real
-//! Transfer contract. Cases A01 to A12 cover the escrow rules.
+//! Transfer contract. Names follow `docs/threat-model.md`, cases A01 to A12.
 mod common;
 use common::*;
 use dusk_core::signatures::bls::Signature;
@@ -515,7 +515,7 @@ fn a01_match_terms() {
 }
 
 /// The contract doesn't validate the opponent's curve point: that costs about 21M
-/// gas. This pins what happens instead. The seat can't be filled, and the
+/// gas (spec §1). This pins what happens instead. The seat can't be filled, and the
 /// creator gets the exact stake back.
 #[test]
 fn a01_invalid_opponent_key_only_strands_the_seat() {
@@ -688,7 +688,7 @@ fn a02_forwarded_calls_are_rejected() {
         c.run(i, input, deposit)
             .unwrap_or_else(|e| panic!("{name} directly: {e}"));
     }
-    // Reads stay open to other contracts.
+    // Reads stay open to other contracts (spec §14).
     let read = c
         .run(4, forwarded(&call("total_locked_lux", ())), 0)
         .unwrap();
@@ -1570,7 +1570,7 @@ fn abort_everywhere(i: u8, input: ContractCall, deposit: u64, moved: &str) {
             Some(result) => {
                 assert!(result.is_err());
                 assert_eq!(c.account(i).nonce, nonce + 1);
-                // The receipt keeps events from the reverted call.
+                // The receipt keeps events from the reverted call (spec §1).
                 after_transfer += u32::from(c.events.iter().any(|e| e == moved));
             }
             None => assert_eq!(c.account(i).nonce, nonce),

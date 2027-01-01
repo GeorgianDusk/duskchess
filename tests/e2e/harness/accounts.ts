@@ -1,4 +1,4 @@
-/** Use the three keys from crates/escrow-types/tests/vectors.rs so the real driver accepts them. */
+/** Who takes part. The three keys are the golden vector's (escrow spec §8), because the real driver refuses made-up ones. */
 import { randomBytes } from "node:crypto";
 
 export const DUSK = 1_000_000_000n;

@@ -281,7 +281,7 @@ export function Profile() {
             <p className="saved" role="status">
               {saved ? "Profile saved" : ""}
             </p>
-            {session ? null : <p className="reconnecting">Connecting to the game server…</p>}
+            {session ? null : <p className="reconnecting">Connecting…</p>}
           </div>
           {action.error ? (
             <p className="error-text" role="alert">

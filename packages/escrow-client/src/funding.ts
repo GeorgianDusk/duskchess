@@ -100,7 +100,7 @@ export async function checkFunding(
   if (match.state !== "Funded") return rejected(`state is ${match.state}`);
   if (match.white !== want.white || match.black !== want.black) return rejected("players differ");
   if (match.stakeLux !== want.stakeLux || match.whiteLux !== want.stakeLux || match.blackLux !== want.stakeLux) {
-    return rejected("stake differs");
+    return rejected("The entry doesn't match the amount shown.");
   }
   if (match.fundedAt !== BigInt(tx.blockHeight)) return rejected("funded in another block");
   return { status: "funded", blockHeight: tx.blockHeight, settlementDeadline: match.settlementDeadline };

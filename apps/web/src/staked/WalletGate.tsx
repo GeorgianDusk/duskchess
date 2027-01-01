@@ -39,7 +39,7 @@ export function WalletGate({ children }: { children: ReactNode }) {
           >
             <Steady or="Sign in with your wallet">{action.busy ? "Check your wallet…" : "Sign in with your wallet"}</Steady>
           </button>
-          <p className="hint">Free signature · moves no funds.</p>
+          <p className="hint">Free. No $DUSK leaves your wallet.</p>
         </>
       ) : (
         <>

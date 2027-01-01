@@ -94,8 +94,8 @@ export function decodeMatch(raw: unknown): MatchRecord | null {
 }
 
 export function decodeStatus(raw: unknown): EscrowStatus {
-  const s = objectOf(raw, "The escrow status");
-  const t = objectOf(s.timing, "The escrow timing");
+  const s = objectOf(raw, "The contract status");
+  const t = objectOf(s.timing, "The contract timing");
   if (typeof s.paused !== "boolean") throw new ValueError("paused is not a known value.");
   const outageMarginBlocks = toU64(t.outage_margin_blocks, "outage_margin_blocks");
   return Object.freeze({

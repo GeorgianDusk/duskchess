@@ -109,7 +109,7 @@ export function Watch({ matchId }: { matchId: string }) {
           <Badge tone="accent">{delaySeconds}s spectator delay</Badge>
         </p>
         <p className="hint">
-          You see this game {delaySeconds} seconds late, so nobody can pass moves to a player. The clocks show the time after the last move.
+          Shown {delaySeconds} seconds late to keep the game fair. Clocks update after each move.
         </p>
         {link === "online" ? null : <p className="reconnecting">Reconnecting…</p>}
         <div className="row">

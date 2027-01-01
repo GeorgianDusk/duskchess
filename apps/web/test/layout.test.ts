@@ -11,6 +11,7 @@ import { LOOKS_KEY, THEME_PAIRINGS } from "../src/board/theme";
 import { SITE_THEME_KEY, SITE_THEMES, type SiteThemeId } from "../src/lib/site-theme";
 import { BLACK, CONTRACT, GOLDEN_MATCH_ID, record, SALT, STATUS, WHITE } from "../../../packages/escrow-client/test/fixtures.ts";
 import { floatProblems, openBrowser, pageScroll, serveApp, SIZES, visit, type Browser, type Page, type Size, type Visit, type VisitOptions } from "./browser";
+import { contrast } from "./guards";
 import { CODE, FakeServer, finished, invite, live, MATCH, matchView, SCHOLARS_MATE, seek, uuid } from "./fake-server";
 
 let browser: Browser;
@@ -39,7 +40,9 @@ async function open(size: Size, path: string, setup: Setup, look: (visited: Visi
 const everySize = (look: (size: Size) => Promise<void>): Promise<unknown> => Promise.all((Object.keys(SIZES) as Size[]).map(look));
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
-const settled = (page: Page): Promise<unknown> => page.evaluate(() => Promise.all(document.getAnimations().map((each) => (each.effect?.getTiming().iterations === Infinity ? null : each.finished))));
+/** Waits for everything that moves. What is taken off the page on the way, like a shooting star, is over too. */
+const settled = (page: Page): Promise<unknown> =>
+  page.evaluate(() => Promise.all(document.getAnimations().map((each) => (each.effect?.getTiming().iterations === Infinity ? null : each.finished.catch(() => null)))));
 
 /** Waits for an answer. `expect.poll` can't tell tests apart that run at the same time. */
 async function becomes<T>(read: () => Promise<T>, wanted: T): Promise<void> {
@@ -193,7 +196,7 @@ describe.concurrent("nothing that floats is cut off, covered or off the page", (
 
   it.each([
     ["without a limit", uncapped, ["10", "20", "50", "100"], "4611686018.427387903", "Invite a friend · Winner takes 9,223,372,036.854775806 $DUSK · Draw refunds both."],
-    ["with a limit of 2", undefined, ["1", "2"], "2.5", "Max entry on this contract is 2 $DUSK."],
+    ["with a limit of 2", undefined, ["1", "2"], "2.5", "Max entry is 2 $DUSK."],
   ] as const)("the form with an entry of one's own, on a contract %s", async (_, chain, picks, typed, note) => {
     await everySize((size) =>
       open(size, "/", { server: lobby(), account: WHITE, ...(chain ? { chain: chain() } : {}) }, async ({ page }) => {
@@ -328,6 +331,27 @@ describe.concurrent.each(PAGES)("%s", (_, path, ready, setup) => {
   });
 });
 
+it("tells readers without scripts what this is, in colours they can read, and its data breaks no rule of the page's policy", async () => {
+  const policy = (await fetch(app.url)).headers.get("content-security-policy")!;
+  // One script may run. The data for search engines is no script, and needs no permission.
+  expect(policy.match(/'sha256-[^']+'/g)).toHaveLength(1);
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: SIZES.laptop });
+  try {
+    const page = await context.newPage();
+    const problems: string[] = [];
+    page.on("console", (message) => problems.push(message.text()));
+    await page.goto(app.url);
+    const title = page.getByRole("heading", { level: 1 });
+    expect(await title.innerText()).toBe("Dusk.Chess: play chess free, or 1v1 for $DUSK");
+    expect((await title.boundingBox())!.y).toBeLessThan(200);
+    expect(await page.getByRole("link").count()).toBe(5);
+    for (const name of ["robots.txt", "sitemap.xml", "llms.txt", "og-card.png"]) expect((await page.request.get(`${app.url}/${name}`)).status(), name).toBe(200);
+    expect(problems.filter((each) => !/Blocked script execution|JavaScript is disabled/i.test(each))).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
 it("shows every entry whole in the open tables, however long it is", async () => {
   await everySize((size) =>
     open(size, "/", PAGES.find(([name]) => name === "the lobby with entries of every length")![3](), async ({ page }) => {
@@ -385,6 +409,9 @@ const boardProblems = (page: Page): Promise<string[]> =>
     })
   );
 
+/** `rgb(1, 2, 3)`, the way a browser says it, as `#010203`. */
+const hexOf = (rgb: string): string => `#${(rgb.match(/\d+/g) ?? []).slice(0, 3).map((part) => Number(part).toString(16).padStart(2, "0")).join("")}`;
+
 /** Every page that looks different in every theme, and what is on it when it is ready. */
 const THEMED_PAGES = [
   ["/", ".tables .badge"],
@@ -414,18 +441,32 @@ describe.concurrent.each(SITE_THEMES)("the theme $label", ({ id }) => {
         expect(await boardProblems(page), where).toEqual([]);
         const look = await page.evaluate(() => {
           const heading = [...document.querySelectorAll<HTMLElement>("h1, h2, .brand")].find((each) => each.offsetWidth > 1)!;
+          const linesOf = (element: Element): number => {
+            const text = document.createRange();
+            text.selectNodeContents(element);
+            return new Set([...text.getClientRects()].map(({ top }) => Math.round(top))).size;
+          };
           return {
             theme: document.documentElement.dataset.theme,
             type: getComputedStyle(heading).fontFamily.split(",")[0]!.replaceAll('"', ""),
             loaded: [...document.fonts].filter(({ status }) => status === "loaded").map(({ family }) => family.replaceAll('"', "")),
             failed: [...document.fonts].filter(({ status }) => status === "error").map(({ family }) => family),
             header: Math.round(document.querySelector("header")!.getBoundingClientRect().height),
+            mark: [...document.querySelectorAll<SVGElement>(".brand .mark, .brand .mark path")].map((part) => (part.matches("path") ? getComputedStyle(part).fill : `${part.getBoundingClientRect().width}`)),
+            ground: getComputedStyle(document.body).backgroundColor,
+            footer: linesOf(document.querySelector("footer p")!),
           };
         });
         expect([look.theme, look.type, look.failed], where).toEqual([id, DISPLAY[id], []]);
         expect(look.loaded, where).toContain(DISPLAY[id]);
         // One row on a desktop and two on a phone, whatever the type and however long the name.
         expect(look.header, where).toBeLessThan(size === "phone" ? 112 : 54);
+        if (size !== "phone") expect(look.footer, where).toBe(1);
+        // The ring and the rook can be told from each other, and both from what is behind them.
+        const [width, ring = "", rook = ""] = look.mark;
+        expect(width, where).toBe(size === "phone" ? "24" : "32");
+        expect(ring, where).not.toBe(rook);
+        for (const part of [ring, rook]) expect(contrast(hexOf(part), hexOf(look.ground)), where).toBeGreaterThan(4.5);
       }
       // 20 px, so no column of a Pixel ’96 piece is lost.
       expect(await page.locator(".captured-pieces img").first().evaluate((piece) => piece.getBoundingClientRect().width)).toBe(20);
@@ -500,6 +541,69 @@ const bothEscrows = (): NonNullable<Setup["chain"]> => ({
   requests: [],
 });
 
+describe.concurrent("the refunds page", () => {
+  const ended = record({ state: "Expired", resolution: "Expired" });
+  const withMatches = (): NonNullable<Setup["chain"]> => {
+    const chain = bothEscrows();
+    chain.escrows[CONTRACT]!.matches = { [GOLDEN_MATCH_ID]: ended, [SALT]: record({ state: "Verification" }) };
+    chain.height = 1_070;
+    return chain;
+  };
+  const hidden = ["Dusk node", "Match ID"];
+  /** How far the column is from the middle of the page. */
+  const offCentre = (page: Page): Promise<number> =>
+    page.locator(".recover").evaluate((column) => {
+      const { left, right } = column.getBoundingClientRect();
+      return Math.abs((left + right) / 2 - document.documentElement.clientWidth / 2);
+    });
+
+  it("shows a stranger one thing to do, whole and without scrolling on a desktop", async () => {
+    await everySize((size) =>
+      open(size, "/recover", { server: lobby(), chain: bothEscrows() }, async ({ page }) => {
+        const connect = page.locator(".recover dusk-connect-button").getByRole("button");
+        await connect.waitFor();
+        expect(await page.locator("h1").innerText()).toBe("Get your $DUSK back");
+        expect(await page.locator("details.advanced").getAttribute("open")).toBeNull();
+        for (const label of hidden) expect(await page.getByLabel(label).isVisible(), label).toBe(false);
+        expect(await offCentre(page), size).toBeLessThan(1);
+        const { x, y } = await pageScroll(page);
+        expect([x, size === "phone" ? 0 : y], size).toEqual([0, 0]);
+        expect(await violations(page), size).toEqual([]);
+        await connect.click();
+        await page.getByRole("dialog", { name: "Connect Dusk.Chess" }).waitFor();
+      })
+    );
+  });
+
+  it("lists what there is to claim, and opens Advanced and the commands only when asked", async () => {
+    await everySize((size) =>
+      open(size, "/recover", { server: lobby(), chain: withMatches(), account: WHITE }, async ({ page }) => {
+        await page.locator(".recover-card").nth(1).waitFor();
+        expect(await page.locator(".recover dusk-connect-button").count()).toBe(0);
+        expect(await page.locator("main").innerText()).not.toMatch(/stake|escrow|contract|\bnode\b|server|rusk-wallet/i);
+        expect(await offCentre(page), size).toBeLessThan(1);
+        expect((await pageScroll(page)).x, size).toBe(0);
+        expect(await violations(page), size).toEqual([]);
+
+        await page.locator(".advanced > summary").click();
+        for (const label of hidden) expect(await page.getByLabel(label).isVisible(), label).toBe(true);
+        await page.locator(".contracts dd.num").nth(1).waitFor();
+        await page.getByText("Use the command line instead").first().click();
+        expect(await page.locator(".command pre").first().isVisible()).toBe(true);
+        // A command is long, and none of it may push the page sideways.
+        expect((await pageScroll(page)).x, size).toBe(0);
+        expect(await offCentre(page), size).toBeLessThan(1);
+        expect(await violations(page), size).toEqual([]);
+
+        await page.getByLabel("Match ID").fill(GOLDEN_MATCH_ID);
+        await button(page, "Look up").click();
+        await page.locator(".advanced .recover-card").waitFor();
+        expect(await page.locator("details.advanced").getAttribute("open")).toBe("");
+      })
+    );
+  });
+});
+
 describe.concurrent("nothing jumps or flickers", () => {
   it("goes from page to page without ever standing empty, though each is a file of its own", async () => {
     const server = lobby();
@@ -522,7 +626,7 @@ describe.concurrent("nothing jumps or flickers", () => {
       });
       for (const [link, heading] of [
         ["nav a[href=practice]", "Practice"],
-        ["nav a[href=recover]", "Recover your stake"],
+        ["nav a[href=recover]", "Get your $DUSK back"],
         [".profile-pill", "Profile"],
         ["footer a[href=licences]", "Licences"],
         ["header .brand", "Play Chess for $DUSK"],
@@ -538,7 +642,7 @@ describe.concurrent("nothing jumps or flickers", () => {
 
   it("draws nothing before the page that was asked for is there", async () => {
     await Promise.all(
-      [["/practice", "Practice"], ["/profile", "Profile"], ["/recover", "Recover your stake"], ["/licences", "Licences"]].map(async ([path, heading]) => {
+      [["/practice", "Practice"], ["/profile", "Profile"], ["/recover", "Get your $DUSK back"], ["/licences", "Licences"]].map(async ([path, heading]) => {
         const visited = await visit(browser, { url: app.url, path: "/nowhere", size: "laptop", server: lobby(), chain: bothEscrows() });
         try {
           const { page } = visited;

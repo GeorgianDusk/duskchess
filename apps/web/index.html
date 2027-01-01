@@ -19,15 +19,155 @@
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#0A0D1A" />
-    <meta name="robots" content="noindex" />
-    <meta name="description" content="Play casual chess free, or challenge friends 1v1 for $DUSK. A personal project on the Dusk testnet." />
+    <meta name="theme-color" content="#43F5A1" />
+    <title>Dusk.Chess — Play Chess Free or 1v1 for $DUSK</title>
+    <meta name="description" content="Play casual chess free, or challenge a friend 1v1 for $DUSK. The winner takes both entries, with no Dusk.Chess fee. On Dusk Testnet." />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <link rel="canonical" href="https://duskchess.com/" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-    <title>Dusk.Chess</title>
+    <!-- Link previews run no scripts and need whole addresses. Everything the page itself loads stays relative. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Dusk.Chess" />
+    <meta property="og:url" content="https://duskchess.com/" />
+    <meta property="og:title" content="Dusk.Chess — Play Chess Free or 1v1 for $DUSK" />
+    <meta property="og:description" content="Play casual chess free, or challenge a friend 1v1 for $DUSK. The winner takes both entries, with no Dusk.Chess fee. On Dusk Testnet." />
+    <meta property="og:image" content="https://duskchess.com/og-card.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Dusk.Chess — Play casual chess free or 1v1 for $DUSK on Dusk Testnet" />
+    <meta property="og:locale" content="en_US" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Dusk.Chess — Play Chess Free or 1v1 for $DUSK" />
+    <meta name="twitter:description" content="Play casual chess free, or challenge a friend 1v1 for $DUSK. The winner takes both entries, with no Dusk.Chess fee. On Dusk Testnet." />
+    <meta name="twitter:image" content="https://duskchess.com/og-card.png" />
+    <meta name="twitter:image:alt" content="Dusk.Chess — Play casual chess free or 1v1 for $DUSK on Dusk Testnet" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://duskchess.com/#website",
+            "name": "Dusk.Chess",
+            "url": "https://duskchess.com/",
+            "description": "Play casual chess free, or challenge a friend 1v1 for $DUSK. The winner takes both entries, with no Dusk.Chess fee. On Dusk Testnet.",
+            "inLanguage": "en"
+          },
+          {
+            "@type": [
+              "WebApplication",
+              "VideoGame"
+            ],
+            "@id": "https://duskchess.com/#app",
+            "name": "Dusk.Chess",
+            "url": "https://duskchess.com/",
+            "description": "Play casual chess free, or challenge a friend 1v1 for $DUSK. The winner takes both entries, with no Dusk.Chess fee. On Dusk Testnet.",
+            "image": "https://duskchess.com/og-card.png",
+            "applicationCategory": "GameApplication",
+            "operatingSystem": "Any",
+            "browserRequirements": "Requires JavaScript. Games for $DUSK also need the Dusk Wallet extension.",
+            "gamePlatform": "Web browser",
+            "genre": "Chess",
+            "playMode": "MultiPlayer",
+            "isAccessibleForFree": true,
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "featureList": [
+              "Free casual chess without a wallet",
+              "1v1 games for $DUSK with non-custodial smart-contract escrow on Dusk Testnet (dusk:2)",
+              "No Dusk.Chess fee on $DUSK games",
+              "Moves and clocks verified cryptographically in the player's browser",
+              "Independent $DUSK refunds at https://recover.duskchess.com",
+              "Seven dark themes",
+              "Open source at https://github.com/GeorgianDusk/duskchess"
+            ],
+            "license": "https://www.apache.org/licenses/LICENSE-2.0",
+            "sameAs": "https://github.com/GeorgianDusk/duskchess",
+            "isPartOf": {
+              "@id": "https://duskchess.com/#website"
+            }
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://duskchess.com/#faq",
+            "isPartOf": {
+              "@id": "https://duskchess.com/#website"
+            },
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What is Dusk.Chess?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Dusk.Chess is an independent chess app for the browser, built on Dusk. You can play casual games free without a wallet, practise on a local board, or challenge a friend 1v1 for $DUSK on Dusk Testnet (dusk:2). It is not an official Dusk product, and test-DUSK has no value."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is Dusk.Chess free to play, and does it charge a fee?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Casual games and practice are free and need no wallet. In 1v1 $DUSK games there is no Dusk.Chess fee: the winner receives both entries, and a draw or a void game refunds both players. The Dusk network fee is separate."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How does 1v1 $DUSK escrow work on Dusk Testnet?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Both players sign in with Dusk Wallet and deposit the same entry into a smart contract on Dusk Testnet, so Dusk.Chess never holds the funds. After the game, a referee service checks the game record and signs the result. The contract verifies that signature and can pay only the two recorded players."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How are finished games verified for fairness?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "The game server enforces the rules and the clocks. After the game, your browser replays every move and clock from the game record and checks the record against its hash. For $DUSK games it also compares that hash with the one on chain, and Stockfish reviews the game for engine use."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "What happens if Dusk.Chess goes offline while funds are in escrow?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "The funds stay in the contract. After the match's deadline, anyone can close it, and both players can claim their entries back. The independent refunds page at https://recover.duskchess.com does this with a Dusk node and a wallet, without the game server."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
+    <!-- Before the app's own box, which is as high as the window even when nothing fills it. -->
+    <noscript>
+      <main>
+        <h1>Dusk.Chess: play chess free, or 1v1 for $DUSK</h1>
+        <p>Dusk.Chess needs JavaScript to play. Turn it on and load this page again.</p>
+        <h2>Free casual chess</h2>
+        <p>Open a table, join one from the lobby or send a friend an invite link. No wallet needed.</p>
+        <h2>1v1 for $DUSK on Dusk Testnet</h2>
+        <p>Both players put the same entry into a non-custodial smart contract. The winner receives both entries, with no Dusk.Chess fee. A draw refunds both.</p>
+        <h2>Games you can verify</h2>
+        <p>After a game, your browser replays every move and clock and checks the record against its hash.</p>
+        <h2>Links</h2>
+        <ul>
+          <li><a href="./practice">Practice board</a></li>
+          <li><a href="./licences">Licences</a></li>
+          <li><a href="./llms.txt">Dusk.Chess in plain text</a></li>
+          <li><a href="https://recover.duskchess.com">Refunds</a></li>
+          <li><a href="https://github.com/GeorgianDusk/duskchess">Source code on GitHub</a></li>
+        </ul>
+        <p>Dusk.Chess is an independent app built on Dusk. Not an official Dusk product. Testnet only (dusk:2): test-DUSK has no value.</p>
+      </main>
+    </noscript>
     <div id="root"></div>
-    <noscript>Dusk.Chess needs JavaScript.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -104,7 +104,7 @@ export class FakeServer {
       uri: "http://localhost:3000",
       chainId: "dusk:2",
       nonce: "nonce-1",
-      statement: "Log in to DuskChess (testnet). This moves no funds.",
+      statement: "Sign in to Dusk.Chess (testnet). This moves no funds.",
       issuedAt: "2026-12-31T00:00:00.000Z",
       expiresAt: "2026-12-31T00:05:00.000Z",
     }),

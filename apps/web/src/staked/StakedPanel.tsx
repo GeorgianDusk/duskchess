@@ -86,7 +86,11 @@ function DepositStep({ view, entry, asking }: { view: Staked; entry: ContractEnt
     );
   }
   if (plan.data?.ok === false) {
-    return (
+    return plan.data.waits ? (
+      <Notice tone="neutral" title="Waiting for opponent’s deposit">
+        <p>{plan.data.why}</p>
+      </Notice>
+    ) : (
       <Notice tone="danger" title="Don’t deposit into this match">
         <p>{plan.data.why}</p>
         <p>Your wallet wasn’t asked for anything.</p>
@@ -172,7 +176,7 @@ export function selfService(input: {
   }
   const recovery = planRecovery({ match, height, viewer: account, signer: account });
   if (recovery.fnName === "expire") {
-    return { action: { fn: "expire", matchId }, label: "Expire match", why: "This match ran out of time. Close it, and both players get their own entry back.", signed: false };
+    return { action: { fn: "expire", matchId }, label: "Close match", why: "This match ran out of time. Close it, and both players get their own entry back.", signed: false };
   }
   if (recovery.fnName === "cancel_match" && view.phase === "ABORTED") {
     return { action: { fn: "cancel_match", matchId }, label: "Cancel & refund", why: "The game never started, so your entry comes back to you.", signed: false };
@@ -288,7 +292,7 @@ function Funding({ view, entry, match }: { view: Staked; entry: ContractEntry; m
         <DepositStep view={view} entry={entry} asking={stage === "wallet"} />
       ) : (
         <Notice tone="danger" title="Don’t deposit into this match">
-          <p>The server named an old contract.</p>
+          <p>We couldn’t verify this match. Don’t deposit. Reload the page.</p>
         </Notice>
       )}
       {paid && hash && explorerUrl ? (
@@ -329,7 +333,7 @@ function Payout({ view, match }: { view: Staked & { end: MatchEnd }; match: Matc
   const { text, at } = payoutLine(view, match, tip.height);
   return (
     <>
-      <Steps label="Payout" steps={["Fair-play check", "Settling", "Paid out"]} at={at} />
+      <Steps label="Payout" steps={["Fair-play check", "Result", "Paid out"]} at={at} />
       <Waiting on={at < 3}>{text}</Waiting>
       {view.end.result !== 4 && settlement?.outcome === "Void" ? (
         <p className="hint">This game was voided after review.</p>
@@ -381,7 +385,7 @@ export function StakedPanel({ view }: { view: Staked }) {
   const match = chainMatch.data?.match ?? null;
 
   return (
-    <section className={`staked ${phase.toLowerCase()}`} aria-label="Stake">
+    <section className={`staked ${phase.toLowerCase()}`} aria-label="Entry and prize">
       {hasEnd(view) ? null : (
         <div className="title">
           <h2>{phase === "ABORTED" ? `${stakeText(escrow.stakeLux)} entry` : phase === "LIVE" ? `${potText(escrow.stakeLux)} prize` : `${stakeText(escrow.stakeLux)} entry each`}</h2>
@@ -393,16 +397,16 @@ export function StakedPanel({ view }: { view: Staked }) {
         </div>
       )}
       {!entry ? (
-        <Notice tone="danger" title="This match uses a contract this page doesn’t know">
-          <p>Don’t sign anything for it. Reload the page, and if this stays, use the recovery page.</p>
+        <Notice tone="danger" title="We couldn’t verify this match.">
+          <p>Don’t deposit. Reload the page.</p>
         </Notice>
       ) : (
         <>
           {phase === "FUNDING" ? <Funding view={view} entry={entry} match={match} /> : null}
           {proof && (proof.status === "rejected" || (proof.status === "pending" && phase === "LIVE")) ? (
             <p className="proof">
-              <Badge tone={proof.status === "rejected" ? "danger" : "accent"}>{proof.status === "rejected" ? "Not funded" : "Not final yet"}</Badge>{" "}
-              {proof.status === "rejected" ? proof.why : "Your browser is still confirming both deposits."}
+              <Badge tone={proof.status === "rejected" ? "danger" : "accent"}>{proof.status === "rejected" ? "Not confirmed" : "Confirming"}</Badge>{" "}
+              {proof.status === "rejected" ? "We couldn’t confirm both entries, so the prize may not be paid." : "Your browser is still confirming both deposits."}
             </p>
           ) : null}
           {phase === "ABORTED" ? <p>This match was called off before the game began. Anything you paid in comes back to you.</p> : null}
@@ -410,7 +414,7 @@ export function StakedPanel({ view }: { view: Staked }) {
           {match && (phase === "ENDED" || phase === "ABORTED") ? (
             <SelfService view={view} entry={entry} match={match} status={chainMatch.data?.status ?? null} />
           ) : null}
-          {phase !== "LIVE" && chainMatch.error ? <p className="error-text">{chainMatch.error}</p> : null}
+          {phase !== "LIVE" && chainMatch.error ? <p className="error-text">We can’t check this match right now. Still trying.</p> : null}
         </>
       )}
       {/* After the game they are in the "Verified" drawer. */}

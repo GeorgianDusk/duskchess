@@ -35,8 +35,6 @@ export function aboutDuration(blocks: bigint, blockSeconds: number = BLOCK_SECON
   return minutes % 60 === 0 ? `~${hours} h` : `~${hours} h ${minutes % 60} min`;
 }
 
-const blocksText = (n: bigint): string => `${n} block${n === 1n ? "" : "s"}`;
-
 /**
  * The single next step for one match.
  *
@@ -70,7 +68,7 @@ export function planRecovery(input: {
     });
 
   if (!match) {
-    return plan("unknown_match", "No match with this ID", "The contract answered that it has no such match. Check the ID.");
+    return plan("unknown_match", "No match with this ID", "Check the match ID and try again.");
   }
 
   // Look for the viewer's own money first, then whoever is still owed.
@@ -81,25 +79,25 @@ export function planRecovery(input: {
 
   if (isPayable(match.state) && owed) {
     return payout === "claim"
-      ? plan("claim", `Claim ${formatDusk(amountLux)}`, "The match is finished. This pays your own account.", {
+      ? plan("claim", `Claim ${formatDusk(amountLux)}`, "This match is finished. Claim sends it to your wallet.", {
           ...money,
           fnName: "claim",
         })
       : plan(
           "claim_for",
           `Send ${formatDusk(amountLux)} to its owner`,
-          "The match is finished. Anyone can send this, and it can only go to the recorded player.",
+          "This can only go to the player it belongs to.",
           { ...money, fnName: "claim_for" }
         );
   }
 
   const deadline = expiryHeight(match);
   if (deadline === null) {
-    return plan("done", "Nothing left to recover", "Every payout from this match has been claimed.");
+    return plan("done", "All paid out", "Nothing left to claim from this match.");
   }
 
   if (match.state === "Created" && signer !== null && signer === creatorOf(match)) {
-    return plan("cancel", "Cancel, then claim", `Nobody has joined. Cancelling frees your ${formatDusk(amountLux)} at any time.`, {
+    return plan("cancel", "Nobody joined", `Cancel the match, then claim your ${formatDusk(amountLux)}.`, {
       ...money,
       fnName: "cancel_match",
       then: "claim",
@@ -107,23 +105,20 @@ export function planRecovery(input: {
   }
 
   if (height >= deadline) {
-    return plan(
-      "expire",
-      "Expire, then claim",
-      `The deadline was block ${deadline}. Any public account can expire the match, then ${
-        match.state === "Created" ? "the stake goes back to its owner" : "both stakes go back to their owners"
-      }.`,
-      { ...money, fnName: "expire", then: payout }
-    );
+    return plan("expire", "Refund ready", "This match ran out of time. Close it, then claim the entry.", {
+      ...money,
+      fnName: "expire",
+      then: payout,
+    });
   }
 
   const blocksRemaining = deadline - height;
   return plan(
     "wait",
-    `Refund opens in ${blocksText(blocksRemaining)} (${aboutDuration(blocksRemaining)})`,
+    `Refund opens in ${aboutDuration(blocksRemaining)}`,
     match.state === "Created"
-      ? `The creator can cancel right now. Anyone can expire the match from block ${deadline}.`
-      : `If no result is settled first, anyone can expire the match from block ${deadline}.`,
+      ? "The player who opened this match can cancel it now. If nobody joins by then, anyone can close it."
+      : "If there's no result by then, both players can get their entry back.",
     { ...money, blocksRemaining }
   );
 }

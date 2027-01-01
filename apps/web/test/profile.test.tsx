@@ -277,7 +277,7 @@ describe("the profile page", () => {
     );
     expect(nameInput().value).toBe("");
     expect(nameInput().getAttribute("aria-invalid")).toBe("false");
-    expect(text()).toContain("Connecting to the game server…");
+    expect(text()).toContain("Connecting…");
     await type(nameInput(), "Early Bird");
     expect(saveButton().disabled).toBe(true);
     arrive();

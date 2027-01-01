@@ -161,7 +161,7 @@ describe("through the real Phase 1 driver", () => {
     expect(await client.matchesWithFunds(WHITE)).toEqual({ ids: mine, truncated: false, nextCursor: null });
     // This contract has no cursor, so nothing may pretend that the rest is one click away.
     expect(await client.matchesWithFunds(BLACK)).toMatchObject({ truncated: true, nextCursor: null });
-    await expect(client.matchesWithFunds(BLACK, id(500))).rejects.toThrow(/can't continue/);
+    await expect(client.matchesWithFunds(BLACK, id(500))).rejects.toThrow(/can't load more matches/);
     expect(calls(world, "matches_with_funds_page")).toBe(0);
   });
 });

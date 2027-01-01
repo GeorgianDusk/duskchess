@@ -16,7 +16,7 @@ import {
 } from "#deployments";
 import { createEscrowClient, deriveMatchId, openEscrow } from "#escrow";
 import { isLocked, recheckAction, runAction, type TxState } from "#runner";
-import { bytes32, parseSignature, toU64, validateStakeLux } from "#values";
+import { bytes32, parseAccount, parseSignature, toU64, validateStakeLux } from "#values";
 import {
   BLACK,
   clientOver,
@@ -56,7 +56,7 @@ describe("the contract registry", () => {
     expect(contracts).toEqual([
       {
         id: "phase1",
-        label: "Phase 1 escrow",
+        label: "Current matches",
         contractId: CONTRACT,
         driverUrl: "./drivers/chess_escrow_p1_driver.wasm",
         driverSha256: PHASE1_DRIVER_SHA256,
@@ -65,7 +65,7 @@ describe("the contract registry", () => {
       },
       {
         id: "phase0",
-        label: "Phase 0 escrow",
+        label: "Older matches",
         contractId: "6f25c02399c6b9b5ed327755db3e8b9cece53233a4e2ce5ffc12ee68724edd7f",
         driverUrl: "./drivers/chess_escrow_p0_driver.wasm",
         driverSha256: PHASE0_DRIVER_SHA256,
@@ -161,7 +161,11 @@ describe("exact quantities", () => {
     expect(toU64(0)).toBe(0n);
   });
 
-  it.each([[0], [0n], [-1n], [1.5], ["1.5"], [2 ** 53]])("refuses a stake of %s LUX", (value) => {
+  it("explains how to correct an invalid wallet address", () => {
+    expect(() => parseAccount("nobody")).toThrow("That isn't a public Dusk address. Copy it from your wallet and try again.");
+  });
+
+  it.each([[0], [0n], [-1n], [1.5], ["1.5"], [2 ** 53]])("refuses an entry of %s LUX", (value) => {
     expect(() => validateStakeLux(value)).toThrow();
   });
 
@@ -349,6 +353,7 @@ describe("the wallet context", () => {
       privacy: "public",
       chain: { chainId: "dusk:2" },
       expected: { chainId: "dusk:2", account: WHITE },
+      display: { title: "Claim your $DUSK from Dusk.Chess" },
       gas: { limit: 30_000_000n, price: 1n },
     });
   });
@@ -392,16 +397,18 @@ describe("the wallet context", () => {
 
   it("shows the entry, the prize and the network in the app's own words", async () => {
     const state = world({ match: null });
-    const shown = async (action: EscrowAction, account: string, match: Record<string, unknown> | null): Promise<unknown> => {
+    const shown = async (action: EscrowAction, account: string, match: Record<string, unknown> | null, title: string): Promise<unknown> => {
       const { wallet } = fakeWallet({ account });
       state.match = match;
       const write = vi.fn(async (..._: unknown[]) => ({ hash: TX_HASH }));
       const contract = { ...clientOver(state, wallet).contract, write } as unknown as DuskContract;
       expect((await createEscrowClient({ entry: ENTRY, node: fakeNode(state), contract, wallet }).submit(action, account)).kind).toBe("sent");
-      return (write.mock.calls[0]?.[2] as { display: { fields: unknown } }).display.fields;
+      const { display } = write.mock.calls[0]?.[2] as { display: { title: string; fields: unknown } };
+      expect(display.title).toBe(title);
+      return display.fields;
     };
     const create: EscrowAction = { fn: "create_match", matchId: MATCH_ID, salt: SALT, opponent: BLACK, creatorSide: "White", stakeLux: STAKE };
-    expect(await shown(create, WHITE, null)).toEqual([
+    expect(await shown(create, WHITE, null, "Deposit your Dusk.Chess entry")).toEqual([
       { label: "Match", value: MATCH_ID },
       { label: "Entry", value: "1 DUSK" },
       { label: "Prize", value: "2 DUSK" },
@@ -409,14 +416,14 @@ describe("the wallet context", () => {
       { label: "Your side", value: "White" },
       { label: "Network", value: "Dusk Testnet (dusk:2)" },
     ]);
-    expect(await shown({ fn: "join_match", matchId: MATCH_ID, stakeLux: STAKE }, BLACK, rawMatch(CREATED))).toEqual([
+    expect(await shown({ fn: "join_match", matchId: MATCH_ID, stakeLux: STAKE }, BLACK, rawMatch(CREATED), "Deposit your Dusk.Chess entry")).toEqual([
       { label: "Match", value: MATCH_ID },
       { label: "Entry", value: "1 DUSK" },
       { label: "Prize", value: "2 DUSK" },
       { label: "Network", value: "Dusk Testnet (dusk:2)" },
     ]);
     // A call that pays nothing in names no money, but still the network.
-    expect(await shown({ fn: "claim", matchId: MATCH_ID }, WHITE, rawMatch(settled))).toEqual([
+    expect(await shown({ fn: "claim", matchId: MATCH_ID }, WHITE, rawMatch(settled), "Claim your $DUSK from Dusk.Chess")).toEqual([
       { label: "Match", value: MATCH_ID },
       { label: "Network", value: "Dusk Testnet (dusk:2)" },
     ]);

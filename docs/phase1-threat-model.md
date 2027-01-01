@@ -1,19 +1,19 @@
 # Dusk.Chess threat model and verification
 
-Dusk.Chess is George's personal project for standard chess on `dusk:2` with zero-value test funds. The [decision ledger](decisions.md) governs [architecture and acceptance](phase1-architecture.md#6-execution-plan). Limit testing to project code, isolated infrastructure and accounts you own. Never load-test the shared testnet. Follow the [private disclosure policy](../SECURITY.md) for suspected issues.
+Dusk.Chess is an independent chess app on Dusk L1 Testnet (`dusk:2`) with zero-value test funds. The [decision ledger](decisions.md) governs [architecture and acceptance](phase1-architecture.md#6-execution-plan). Testing covers only project code, isolated infrastructure and owned accounts. Never load-test the shared testnet. Follow the [private disclosure policy](../SECURITY.md) for suspected issues. Upstream findings go privately to Dusk engineering first.
 
 ## What must remain true
 
 | Boundary | Authority, limits and failure behavior |
 |---|---|
-| Browser and Dusk Wallet → game | Browser inputs and transaction hashes are claims. Only the extension handles player keys. `auth.ts` binds a five-minute, single-use challenge to session, origin and account. `server.ts` checks the socket origin and session. A live cookie remains a bearer credential. Keep HTTPS/WSS, secure cookies and the same origin. |
-| Public game → private PostgreSQL 17 | One Node process owns the clocks and standard chess rules. `store.ts` persists the ply and clocks before broadcast, fences old owners by epoch and commits the terminal transcript, hash and job together. The game and database are trusted for the truth of play. A compromised one can fabricate a plausible result between the recorded players. |
-| Game → private engine | Send only analysis inputs. No database or signing secrets. `services/stockfish-worker/src/engine.ts` runs unmodified Stockfish as a separate UCI process. Analysis can trigger review and refund, never award a win. User reports have no vote. Failure after one retry preserves the board result and closes public stakes. Casual analysis has no effect on play. |
-| Game → private referee → volume | `crates/referee-signer/src/daemon.rs` authenticates the token, checks canonical record encoding, chain, contract, match, termination and outcome. `node.rs` and `lib.rs` independently check final funding, referee and six-block margin. A configured second node must agree. The signer trusts the game for play history. It can sign the recorded result or Void. `journal.rs` binds both domains to one hash and persists each decision before reply. |
+| Browser and Dusk Wallet â†’ game | Browser inputs and transaction hashes are claims. Only the extension handles player keys. `auth.ts` binds a five-minute, single-use challenge to session, origin and account. `server.ts` checks the socket origin and session. A live cookie remains a bearer credential. Keep HTTPS/WSS, secure cookies and the same origin. |
+| Public game â†’ private PostgreSQL 17 | One Node process owns the clocks and standard chess rules. `store.ts` persists the ply and clocks before broadcast, fences old owners by epoch and commits the terminal transcript, hash and job together. The game and database are trusted for the truth of play. A compromised one can fabricate a plausible result between the recorded players. |
+| Game â†’ private engine | Send only analysis inputs. No database or signing secrets. `services/stockfish-worker/src/engine.ts` runs unmodified Stockfish as a separate UCI process. Analysis can trigger review and refund, never award a win. User reports have no vote. Failure after one retry preserves the board result and closes public stakes. Casual analysis has no effect on play. |
+| Game â†’ private referee â†’ volume | `crates/referee-signer/src/daemon.rs` authenticates the token, checks canonical record encoding, chain, contract, match, termination and outcome. `node.rs` and `lib.rs` independently check final funding, referee and six-block margin. A configured second node must agree. The signer trusts the game for play history. It can sign the recorded result or Void. `journal.rs` binds both domains to one hash and persists each decision before reply. |
 | Signer continuity | Use one key, one signer instance and a single writable journal (`/data/referee.journal.json` on Fly.io). No automatic creation. A valid older copy can parse. `settlement-worker.ts` stops new signing requests when journal entries fall below stored signatures. Equal counts cannot detect all divergent histories. Reconcile individual decisions per the [restore runbook](../deploy/README.md) before resuming. |
-| Game → helper → node | `clients.ts` serializes relays and supplies the pinned contract ID. `crates/chain-helper/src/submit.rs` accepts only `begin_verification`, `settle`, `expire` and `claim_for` on chain 2 with zero value and deposit. The ID comes from the caller. The dedicated gas key is operationally limited to ≤5 test-DUSK. Keep manual submission and claims available. |
-| Node → escrow | `chain.ts` checks the driver pin, final transaction and matching contract state. `get_status()` exposes deployment-specific limits. The default join window is 360 blocks and settlement lasts 360 + 180 + 2,160 blocks after funding. Pause blocks new deposits. Verification cannot extend expiry. No rake, sweep or third-party payout. A node outage delays evidence and claims. |
-| Independent static recovery → wallet and node | No game, database, signer or engine dependency. Pin each deployment and driver. Keep the archived unpaged Phase 0 path. Phase 1 `matches_with_funds_page(player, after)` uses an exclusive cursor and contract-defined page bound. `packages/escrow-client/src/pages.ts` follows the cursor through empty pages and returns a continuation cursor if the scan stops at 200 pages. `deployments.ts` keeps Phase 0 listed when Phase 1 has no valid ID. Check wallet destination, contract and call before signing. |
+| Game â†’ helper â†’ node | `clients.ts` serializes relays and supplies the pinned contract ID. `crates/chain-helper/src/submit.rs` accepts only `begin_verification`, `settle`, `expire` and `claim_for` on chain 2 with zero value and deposit. The ID comes from the caller. The dedicated gas key is operationally limited to â‰¤5 test-DUSK. Keep manual submission and claims available. |
+| Node â†’ escrow | `chain.ts` checks the driver pin, final transaction and matching contract state. `get_status()` exposes deployment-specific limits. The default join window is 360 blocks and settlement lasts 360 + 180 + 2,160 blocks after funding. Pause blocks new deposits. Verification cannot extend expiry. No rake, sweep or third-party payout. A node outage delays evidence and claims. |
+| Independent static recovery â†’ wallet and node | No game, database, signer or engine dependency. Pin each deployment and driver. Keep the archived unpaged Phase 0 path. Phase 1 `matches_with_funds_page(player, after)` uses an exclusive cursor and contract-defined page bound. `packages/escrow-client/src/pages.ts` follows the cursor through empty pages and returns a continuation cursor if the scan stops at 200 pages. `deployments.ts` keeps Phase 0 listed when Phase 1 has no valid ID. Check wallet destination, contract and call before signing. |
 
 Only the game service has public ingress in the Fly.io templates. In the [VPS setup](../deploy/vps/README.md), Caddy fronts the game service and the signer and engine listen on loopback. Check actual public IPs, instance counts and mounts separately from `deploy/scripts/check-release-gates.mjs`. The offline checks do not establish the running configuration.
 
@@ -28,8 +28,8 @@ Private `$DUSK` invites go directly to preflight and funding with no ready promp
 ### Opening moves and identity
 
 - `FIRST_MOVE_MS = 60_000` allows 60 s for White and then 60 s for Black. Both clocks stay paused through ply 2 with no increments. Missing either deadline voids the game as `NO_FIRST_MOVE`. The 45 s abandonment timer cannot start before both have moved.
-- The server validates profile names and avatar IDs. A handle never proves account ownership. The automatic “Challenge George” seat was removed. `GEORGE_ACCOUNTS` only reserves the “George” handle for verified wallets on `/profile`.
-- Practice moves stay local. The seven dark site themes (Arcade ’96 by default), seven board themes and six permissively licensed SVG sets (Pixel ’96, Classic, Modern, Cyber, Spatial and Fantasy) are browser preferences. They cannot change the game hash, escrow terms or payout.
+- The server validates profile names and avatar IDs. A handle never proves account ownership. The automatic â€œChallenge Georgeâ€ seat was removed. `GEORGE_ACCOUNTS` only reserves the â€œGeorgeâ€ handle for verified wallets on `/profile`.
+- Practice moves stay local. The seven dark site themes (Arcade â€™96 by default), seven board themes and six permissively licensed SVG sets (Pixel â€™96, Classic, Modern, Cyber, Spatial and Fantasy) are browser preferences. They cannot change the game hash, escrow terms or payout.
 
 ## Evidence and outstanding checks
 
@@ -39,7 +39,7 @@ Paths below default to `services/game-server/src/`. A bare test name such as `ca
 
 ### Independent verification on the frozen local build
 
-For each case record a permitted operation that succeeds, the expected refusal or recovery, and observed state. Repeat the [escrow VM cases A01–A12](../contracts/chess-escrow/tests/escrow_vm.rs) and the [client](../packages/escrow-client/test/client.test.ts), [funding](../packages/escrow-client/test/funding.test.ts) and [recovery](../packages/escrow-client/test/recovery.test.ts) cases A13–A15. Record the revision, image and file hashes, redacted configuration, contract ID and referee public key.
+For each case record a permitted operation that succeeds, the expected refusal or recovery, and observed state. Repeat Phase 0 A01â€“A15 from [the original model](threat-model.md). Record the revision, image and file hashes, redacted configuration, contract ID and referee public key.
 
 | ID | Existing implementation and tests | Required evidence for independent review |
 |---|---|---|
@@ -77,7 +77,7 @@ Use disposable local state and controlled process stops at each boundary. For ea
 | K9 | `settlement-worker.ts`, `settlement` transaction retries, VM A08/A10 | After submission with unknown result, reread final state and outstanding credits. No duplicate payout. |
 | K10 | Worker `test/server.test.ts`, `test/stockfish.test.ts`, game `settlement` | Lose analysis mid-game verification. Retry once, then `FAILED` and the board result if still unavailable. |
 | K11 | `restart` simulates database failure, `db.ts`, `match-manager.ts` | Exercise a local database failover. Pause clocks, resume without downtime charges or persist `SERVER_ABORT` after an outage over 120 s. |
-| K12 | `packages/escrow-client/src/recovery.ts`, VM A09/A10/A11 and paging tests, [standalone recovery tests](../apps/web/test/recover.test.tsx) | Stop all application services after funding. Keep the node available. At deadline recover both stakes through standalone Phase 1 `recover.html` with Fly blocked. |
+| K12 | `packages/escrow-client/src/recovery.ts`, VM A09/A10/A11 and paging tests, `apps/phase0-spike/src/lib/__tests__/recovery-and-theme.test.ts` | Stop all application services after funding. Keep the node available. At deadline recover both stakes through standalone Phase 1 `recover.html` with Fly blocked. |
 
 ### Required planted-fault evidence
 
@@ -92,9 +92,9 @@ Repeat these checks locally on one disposable copy per case. Retain the failing 
 
 ### Browser and release sign-off
 
-The results below apply to the initial local build. Recheck changes to entry limits, profiles and opening clocks against the release candidate.
+The [build log](build-log.md) records the initial local results below. They apply to that build. Recheck changes to entry limits, profiles and opening clocks against the release candidate.
 
 - [x] **E2E and fault injection.** The [two-browser suite](../tests/e2e/README.md) passed 14 cases over at least four consecutive runs, including B01, B14, K1, K2, K6 and K12. All ten runtime fault checks triggered. The suite used real PostgreSQL, the game server, web app and drivers. It simulated the wallet, chain, signer, helper and engine. The VM suite checked the compiled escrow separately.
-- [x] **Independent review.** Retesting detected M4–M7 on isolated copies. The initial local build passed 1,479 automated tests and 13 offline release gates.
-- [ ] **Live acceptance.** With approval, George uses two real Dusk Wallet profiles on `dusk:2` at low volume. Verify `signAuth`, casual games across networks, automatic private win/draw/void settlement, downloaded hash equality, mid-game restart and independent recovery. Finish with `total_locked_lux == 0` and no unfinished job (P1-G1–P1-G6).
+- [x] **Independent review.** Retesting detected M4â€“M7 on isolated copies. The initial local build passed 1,479 automated tests and 13 offline release gates.
+- [ ] **Live acceptance.** With approval, George uses two real Dusk Wallet profiles on `dusk:2` at low volume. Verify `signAuth`, casual games across networks, automatic private win/draw/void settlement, downloaded hash equality, mid-game restart and independent recovery. Finish with `total_locked_lux == 0` and no unfinished job (P1-G1â€“P1-G6).
 - [ ] **Public entries.** Keep the flag off until all live checks pass and George reviews the Stockfish calibration results and approves activation in writing. Require zero flags in 3,000 human player-games and a measured assisted-game detection rate.

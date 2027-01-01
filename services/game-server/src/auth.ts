@@ -28,7 +28,7 @@ export type SignatureVerifier = (login: Readonly<{ account: string; payloadHex: 
 export const AUTH_TTL_MS = 300_000;
 const CHAIN = "dusk:2";
 /** Short, because the wallet refuses to sign more than 512 bytes in all. */
-const STATEMENT = "Log in to DuskChess (testnet). This moves no funds.";
+const STATEMENT = "Sign in to Dusk.Chess (testnet). This moves no funds.";
 
 /**
  * The bytes Dusk Wallet signs for `signAuth`: a public transaction that can never be valid (chain 0, nonce 0,

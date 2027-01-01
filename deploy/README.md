@@ -1,6 +1,6 @@
 # Phase 1 release runbook
 
-**Local templates only.** Every external action below requires George's approval, including provider reads, builds, uploads, resource changes, secrets, backups, DNS, publishing and any interaction with `dusk:2`. P1-D6 requires a separate decision to publish recovery. No push or live action is part of the local check.
+**Local templates only.** DC-03 keeps this project private. Every external action below requires George's approval, including provider reads, builds, uploads, resource changes, secrets, backups, DNS, publishing and any interaction with `dusk:2`. P1-D6 requires a separate decision to publish recovery. No push or live action is part of the local check.
 
 Choose **Fly.io** with separate Machines and Managed PostgreSQL below, or the [single-VPS profile](vps/README.md) with local PostgreSQL 17, Caddy and independent Cloudflare Pages recovery. Use the same release checks for both.
 

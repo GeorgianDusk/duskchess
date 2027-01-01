@@ -2,13 +2,13 @@
 
 Dusk.Chess runs standard chess on an authoritative server. A wallet is optional for casual play. For a private `$DUSK` match, the players deposit directly into escrow on Dusk L1 Testnet (`dusk:2`). The contract trusts the BLS referee for the outcome. It independently enforces the payout recipients and recovery deadlines.
 
-The [decision ledger](decisions.md) records the original design and amendments. DC-12 through DC-15 govern the opening clocks, user interface, invitations and entry limits. The [archived manifest](../contracts/chess-escrow/artifacts/deployed/phase0/manifest.json) identifies the original deployment. The [shared escrow types](../crates/escrow-types/src/lib.rs) define the attestation format. For current deployment parameters see [§1.3](#13-entry-and-escrow-limits) and [§5](#5-escrow-contract-changes).
+The [decision ledger](decisions.md) records the original design and amendments. DC-12 through DC-16 govern the opening clocks, user interface, invitations and entry limits. For current deployment parameters see [Â§1.3](#13-entry-and-escrow-limits) and [Â§5](#5-escrow-contract-changes).
 
 ## 1. Deployment parameters
 
 ### 1.1 Testnet evidence
 
-The original escrow passed G1–G5 with two wallet profiles and closed with zero outstanding liability. The 27 browser transactions reached finality in a median of 27.2 s and a maximum of 33.3 s. The maximum wait for the first block was 21.5 s.
+The original escrow passed G1â€“G5 with two wallet profiles and closed with zero outstanding liability. The [build log](build-log.md) records the deployment and results. The [27 recorded browser transactions](evidence/phase0-g1-g4-telemetry.jsonl) reached finality in a median of 27.2 s and a maximum of 33.3 s. The maximum wait for the first block was 21.5 s.
 
 For a new deployment record the node version, contract and driver hashes, gas used per call, finality times and any unresolved submissions. Confirm the final balance and outstanding claims for both accounts. The [live acceptance cases](#65-live-acceptance-on-dusk2) apply separately to the full game.
 
@@ -18,22 +18,22 @@ Use the slowest observed finality time `F` and the fastest observed block interv
 
 | Parameter | Floor in blocks | Example at `F = 33.3 s`, `b = 10 s` | Deployment default (P1-D2) |
 |---|---|---|---|
-| `join_window_blocks` | `⌈1.25 × (600 + F) / b⌉` | 80 | **360** (1 h) |
-| `max_game_blocks` | `⌈1.25 × (F + 60 + 1,320 + 120) / b⌉` | 192 | **360** (1 h) |
-| `verification_hold_blocks` | `⌈1.25 × (2F + 120) / b⌉ + 120` | 144 | **180** (30 min) |
-| `outage_margin_blocks` | `6 + 3 + ⌈2F / b⌉ + 1,440` | 1,456 | **2,160** (6 h) |
-| **Settlement window** | Sum of the last three, `≤ 8,640` | 1,792 | **2,700** (7.5 h) |
+| `join_window_blocks` | `âŒˆ1.25 Ã— (600 + F) / bâŒ‰` | 80 | **360** (1 h) |
+| `max_game_blocks` | `âŒˆ1.25 Ã— (F + 60 + 1,320 + 120) / bâŒ‰` | 192 | **360** (1 h) |
+| `verification_hold_blocks` | `âŒˆ1.25 Ã— (2F + 120) / bâŒ‰ + 120` | 144 | **180** (30 min) |
+| `outage_margin_blocks` | `6 + 3 + âŒˆ2F / bâŒ‰ + 1,440` | 1,456 | **2,160** (6 h) |
+| **Settlement window** | Sum of the last three, `â‰¤ 8,640` | 1,792 | **2,700** (7.5 h) |
 
 The example uses the measured maximum finality time and assumes a 10 s block interval. The contract counts blocks. Wall-clock durations are approximate.
 
-- Each player has **60 s** for their first move. At the 600-ply cap, `2+1` allows at most **958 s** (2 × 60 s for first moves, 2 × 120 s on the clocks and 598 one-second increments). The upper bound for `3+0` is **480 s**. The longest supported control, `10+0`, sets the **1,320 s** upper bound (2 × 60 + 2 × 600), well inside 360 blocks (3,600 s at 10 s per block).
+- Each player has **60 s** for their first move. At the 600-ply cap, `2+1` allows at most **958 s** (2 Ã— 60 s for first moves, 2 Ã— 120 s on the clocks and 598 one-second increments). The upper bound for `3+0` is **480 s**. The longest supported control, `10+0`, sets the **1,320 s** upper bound (2 Ã— 60 + 2 Ã— 600), well inside 360 blocks (3,600 s at 10 s per block).
 - **60 s** lets both players reach the board. **120 s** is the most a server restart may pause a game.
 - **120 blocks** (20 min) is the least time left for manual review.
 - **6** is the signer's `MIN_BLOCKS`, **3** is the UI's safety buffer, and **1,440** (4 h) is the target for bringing a dead server back.
 
 The game server holds a result for at least 60 seconds during automated checks. The contract includes `verification_hold_blocks` in the settlement deadline without enforcing a separate wait.
 
-The review cutoff is `settlement_deadline − outage_margin_blocks`. With the defaults, the review window ends 540 blocks after funding. A game flagged by the engine and still awaiting a verdict at that point receives a void outcome. If settlement does not happen, the players can recover through expiry at the contract deadline.
+The review cutoff is `settlement_deadline âˆ’ outage_margin_blocks`. With the defaults, the review window ends 540 blocks after funding. A game flagged by the engine and still awaiting a verdict at that point receives a void outcome. If settlement does not happen, the players can recover through expiry at the contract deadline.
 
 **Gas limit.** Keep `30,000,000` while three times the highest measured gas cost fits within that limit. Otherwise use five times that cost, rounded up to the next 5,000,000. Recheck the budget against the exact release artifacts.
 
@@ -107,7 +107,7 @@ flowchart LR
 - **One public app.** The game server also serves the built files of `apps/web`, so the WebSocket, cookie and page share one origin.
 - **A separate Fly.io organisation** holds only these apps. Every app in an organisation can reach every other one over the private network, so nothing unrelated should live there.
 - **Internal services** bind to `fly-local-6pn`, have no `[[services]]` or `[http_service]` block, and have no public IP. Check `fly ips list` for the signer and engine during each release. Offline gates inspect only the templates.
-- **Pool mode.** Leave Managed Postgres on its default, Session. Nothing here depends on it, because ownership uses an epoch and not a session lock ([§2.3](#23-game-server)).
+- **Pool mode.** Leave Managed Postgres on its default, Session. Nothing here depends on it, because ownership uses an epoch and not a session lock ([Â§2.3](#23-game-server)).
 
 ### 2.3 Game server
 
@@ -174,7 +174,7 @@ The private analysis service starts Stockfish as a separate program and communic
 
 Benchmark the node budget on the deployment hardware before using these defaults for calibration.
 
-**Positions that count.** Skip plies 1–16, positions with one or two legal moves, simple recaptures, positions already beyond ±600 centipawns, and moves made with under 5 s left. With fewer than 15 left for a player, the result is `INSUFFICIENT_DATA`.
+**Positions that count.** Skip plies 1â€“16, positions with one or two legal moves, simple recaptures, positions already beyond Â±600 centipawns, and moves made with under 5 s left. With fewer than 15 left for a player, the result is `INSUFFICIENT_DATA`.
 
 **Signals, per player:**
 
@@ -208,9 +208,9 @@ The private [referee daemon](../crates/referee-signer/src/daemon.rs) checks the 
 |---|---|---|
 | `POST /v1/verify` | `{ matchId, record }` | `{ gameHash, signature }` |
 | `POST /v1/settle` | `{ matchId, record, outcome }` | `{ gameHash, signature }` |
-| `GET /v1/status` | – | `{ refereePk, contractId, journalEntries, nodeTip }` |
+| `GET /v1/status` | â€“ | `{ refereePk, contractId, journalEntries, nodeTip }` |
 
-`matchId` is 64 hex characters, `record` is the base64 of the exact [§4](#4-canonical-game_hash) bytes, `signature` is base58. **The caller never supplies a hash or raw bytes to sign.**
+`matchId` is 64 hex characters, `record` is the base64 of the exact [Â§4](#4-canonical-game_hash) bytes, `signature` is base58. **The caller never supplies a hash or raw bytes to sign.**
 
 **Checks, in order. Any failure refuses:**
 
@@ -245,7 +245,7 @@ Phase 1 uses a **new referee key**. The Phase 0 key has lived on a workstation.
 - `verify-auth`: checks a wallet's `signAuth` signature at login.
 - `submit`: builds a public transaction with `Transaction::moonlight`, posts it to the node's `/on/transactions/propagate`, and prints the hash.
 
-The game server supplies the configured contract ID. `submit` permits four functions with zero deposit and value — `begin_verification`, `settle`, `expire`, `claim_for`. The dedicated gas account holds at most 5 test-DUSK by operational policy. The game server serializes submissions and stores their nonces. The helper's restrictions do not protect a stolen key used outside the helper.
+The game server supplies the configured contract ID. `submit` permits four functions with zero deposit and value â€” `begin_verification`, `settle`, `expire`, `claim_for`. The dedicated gas account holds at most 5 test-DUSK by operational policy. The game server serializes submissions and stores their nonces. The helper's restrictions do not protect a stolen key used outside the helper.
 
 ### 2.7 Settlement worker
 
@@ -259,7 +259,7 @@ One row per staked game in `settlement_jobs`. The worker reads the chain before 
 | `SIGN_SETTLE` | Asks the signer for that stored outcome | The signature is stored |
 | `SUBMIT_SETTLE` | Sends `settle` | Final, `resolution` matches |
 | `PAYOUT` | Sends `claim_for` for each player still owed | Both slots are zero |
-| `DONE` / `EXPIRED` | Nothing | – |
+| `DONE` / `EXPIRED` | Nothing | â€“ |
 
 - Both players receive the signature. Manual submission remains available if the gas account is offline or the relay budget is exhausted.
 - `begin_verification` is optional on chain (ED-04). If it isn't final by the review cutoff, settle straight from `Funded`.
@@ -381,7 +381,7 @@ sequenceDiagram
 
 - Each public balance is at least the stake plus 0.06 DUSK, enough for two calls at the full gas limit.
 - The contract is reachable, unpaused and configured with the expected outage margin. The entry must fit any nonzero `max_stake_lux`.
-- Compute `total_locked_lux + pending commitments + 2 × entry`. This must fit in `u64` and stay within `max_total_locked_lux` when that cap is positive. The server serializes preflight checks. The contract still checks capacity on each deposit because outside calls can change it (ED-08).
+- Compute `total_locked_lux + pending commitments + 2 Ã— entry`. This must fit in `u64` and stay within `max_total_locked_lux` when that cap is positive. The server serializes preflight checks. The contract still checks capacity on each deposit because outside calls can change it (ED-08).
 
 The browser works out the match ID from the salt itself and refuses to sign if it differs from the server's.
 
@@ -429,21 +429,23 @@ The [login handler](../services/game-server/src/auth.ts) reconstructs the signed
 | `seek.join` | 10 per min per session |
 | `match.move` | 10 per s, bursts of 20 |
 | Everything else | 30 messages per 10 s |
+| HTTP API | 8 KiB per body, 30 requests per 10 s per network. Up to 30 new sessions per 10 min. Resuming a session consumes only the HTTP allowance |
+| Health | Separate allowance of 20 requests per network, refilling at one per second. Concurrent checks share database and node reads |
 | Sockets | 5 per session, 20 per IP (max 30 upgrades per min per IP). 500 in total at launch |
 | Slow clients | Closed when 256 KB is waiting to be sent |
-| Text from users | The server validates 3–20 character ASCII display names, including reserved-name checks. There is no chat. |
+| Text from users | The server validates 3â€“20 character ASCII display names, including reserved-name checks. There is no chat. |
 
 Players sharing the same network hash can join each other's tables. Only one can have an open table at a time.
 
 ### 3.7 Lobby screen, practice and profile
 
-**Dusk.Chess** is the display name. Package names, the session cookie and the `DUSKCHESS_GAME_V1` domain keep their existing identifiers. The dark interface includes a personal-project and testnet notice.
+**Dusk.Chess** is the display name. Package names, the session cookie and the `DUSKCHESS_GAME_V1` domain keep their existing identifiers. Every screen carries the [DC-16 independence and testnet notice](decisions.md#dc-16-amendment).
 
 - **Lobby.** Visiting the site never opens a table. **Play now** opens the creation form. The lobby separates open tables from delayed live games. A private invite is shared by link. While reconnecting, the last list is marked stale and joining is disabled.
-- **Entries.** Choose a preset or enter a custom amount. The prize shows twice the entry. Lobby and invite buttons show `Join · X $DUSK` before the player commits. The wallet link points to the browser's extension store.
+- **Entries.** Choose a preset or enter a custom amount. The prize shows twice the entry. Lobby and invite buttons show `Join Â· X $DUSK` before the player commits. The wallet link points to the browser's extension store.
 - **Practice.** The lobby has a local board. The full-size `/practice` page adds opening and endgame presets, move navigation and PGN export. Practice moves never enter a server game.
-- **Profile.** Choose a name, request a suggested username and pick an elf, dwarf, wizard, halfling or ent avatar. DC-14 removed the automatic “Challenge George” seat. `GEORGE_ACCOUNTS` only reserves the “George” handle on `/profile` for verified accounts.
-- **Themes and board.** The browser preferences offer seven [site themes](../apps/web/src/lib/site-theme.ts), all dark — Arcade ’96 (default), Classic, Obsidian, Hearth & Timber, Tactical, Midnight Cyber and Grandmaster. Each one comes with a [board and pieces](../apps/web/src/board/theme.ts) that can then be changed on their own. The seven boards are Retro Phosphor (default), Tournament Green, Classic Walnut, Neon Grid, Stealth Olive, Dusk Blue and Midnight Slate. The six permissively licensed SVG sets are Pixel ’96 (default), Classic (Cburnett), Modern (Chessnut), Cyber, Spatial and Fantasy. Appearance and profile settings never enter the game hash or escrow.
+- **Profile.** Choose a name, request a suggested username and pick an elf, dwarf, wizard, halfling or ent avatar. DC-14 removed the automatic â€œChallenge Georgeâ€ seat. `GEORGE_ACCOUNTS` only reserves the â€œGeorgeâ€ handle on `/profile` for verified accounts.
+- **Themes and board.** The browser preferences offer seven [site themes](../apps/web/src/lib/site-theme.ts), all dark â€” Arcade â€™96 (default), Classic, Obsidian, Hearth & Timber, Tactical, Midnight Cyber and Grandmaster. Each one comes with a [board and pieces](../apps/web/src/board/theme.ts) that can then be changed on their own. The seven boards are Retro Phosphor (default), Tournament Green, Classic Walnut, Neon Grid, Stealth Olive, Dusk Blue and Midnight Slate. The six permissively licensed SVG sets are Pixel â€™96 (default), Classic (Cburnett), Modern (Chessnut), Cyber, Spatial and Fantasy. Appearance and profile settings never enter the game hash or escrow.
 
 The board has 64 labelled buttons. Arrow keys move focus and Enter selects a square. Dragging, clicking and typed moves are supported. A live region announces moves and clock warnings. Reduced-motion mode disables piece animation.
 
@@ -472,7 +474,7 @@ The board has 64 labelled buttons. Arrow keys move focus and Enter selects a squ
 | 117 + f | 1 | `termination` | See below |
 | 118 + f | 4 | `tail_ms` | `u32`. Time used by the player to move after the last ply |
 | 122 + f | 2 | `ply_count` | `u16`, at most 600 |
-| 124 + f | 9 × n | plies | `uci[5]` ASCII, zero-filled on the right, then `elapsed_ms` as `u32` |
+| 124 + f | 9 Ã— n | plies | `uci[5]` ASCII, zero-filled on the right, then `elapsed_ms` as `u32` |
 
 A standard game is `180 + 9n` bytes, so 5,580 at most.
 
@@ -500,7 +502,7 @@ Scholar's mate at `3+0`. Computed separately in Node and Python with the same re
 
 | Field | Value |
 |---|---|
-| `chain_id`, `contract_id`, `match_id` | 2, `0xCE` × 32, `0x11` × 32 |
+| `chain_id`, `contract_id`, `match_id` | 2, `0xCE` Ã— 32, `0x11` Ã— 32 |
 | `server_match_id` | `00112233-4455-6677-8899-aabbccddeeff` |
 | `start_fen` | `rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1` (56 bytes) |
 | `base_ms`, `increment_ms`, `started_at_ms` | 180000, 0, 1798761600000 |
@@ -534,7 +536,7 @@ pub struct FundsPage { pub ids: Vec<[u8; 32]>, pub next: Option<[u8; 32]> }
 
 Start with a zero cursor. Continue from the last ID inspected even if the page had no matching records. Stop when `next` is absent.
 
-For a new contract, record the WASM and driver hashes, run the VM and property suites, both gas checks and M1–M3. Verify that concatenated pages equal the unpaged result without duplicates. Before enabling deposits, check the deployed values, repeat G1, G2 and G5 with the release timing and add the contract and its driver to recovery without removing earlier deployments.
+For a new contract, record the WASM and driver hashes, run the VM and property suites, both gas checks and M1â€“M3. Verify that concatenated pages equal the unpaged result without duplicates. Before enabling deposits, check the deployed values, repeat G1, G2 and G5 with the release timing and add the contract and its driver to recovery without removing earlier deployments.
 
 ## 6. Execution plan
 
@@ -586,7 +588,7 @@ For each local restart case, verify a single result, at most one signature per d
 
 ### 6.4 Independent review and regression tests
 
-Record the source revision, contract ID, artifact hashes, redacted settings and referee **public** key. Repeat A01–A15 and check the following cases against local code and owned test accounts only.
+Record the source revision, contract ID, artifact hashes, redacted settings and referee **public** key. Repeat A01â€“A15 and check the following cases against local code and owned test accounts only.
 
 | ID | Attack | Must hold |
 |---|---|---|
@@ -607,7 +609,7 @@ Record the source revision, contract ID, artifact hashes, redacted settings and 
 | B15 | Drain the gas account's scope | Only the four functions, no deposit |
 | B16 | Confirmation and funding timeouts | Private invites skip confirmation. Public tables allow 60 s. Repeated misses trigger cooldown. Unresolved deposits become refundable at expiry. |
 
-**Four planted faults** check that the tests can fail. They follow the M1–M3 rules: local copies only, one at a time, thrown away afterwards.
+**Four planted faults** check that the tests can fail. They follow the M1â€“M3 rules: local copies only, one at a time, thrown away afterwards.
 
 | Fault | Must be caught by |
 |---|---|
@@ -620,7 +622,7 @@ Independent review requires positive controls, detection of all four faults and 
 
 ### 6.5 Live acceptance on `dusk:2`
 
-Low volume, run by George with two wallet profiles.
+Low-volume live smoke verification with two wallet profiles.
 
 | Gate | Pass when |
 |---|---|
@@ -651,7 +653,7 @@ Rematches, player history, ratings, the community cup and the separate `DRC721` 
 | Fly.io limits | Its docs, 2026-12-30: private network scope, one volume per machine, daily snapshots, regions and Postgres pool mode |
 | Signer and node behaviour | Read in `crates/referee-signer` and the pinned Rusk source |
 
-These results apply to the tested revisions. [Live acceptance](#65-live-acceptance-on-dusk2) requires separate checks for wallet login, relay, recovery and engine calibration.
+The [build log](build-log.md) records results for the tested revisions. The real wallet login, live relay, deployment recovery and engine calibration require separate evidence. Local tests alone cannot establish live acceptance.
 
 **Risks accepted for Phase 1:**
 

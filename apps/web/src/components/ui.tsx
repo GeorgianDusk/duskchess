@@ -8,18 +8,19 @@ export const Badge = ({ tone = "neutral", children }: { tone?: Tone; children: R
   <span className={`badge ${tone}`}>{children}</span>
 );
 
-const STATE_TONES: Readonly<Record<MatchState, Tone>> = {
-  Created: "accent",
-  Funded: "success",
-  Verification: "warning",
-  Settled: "success",
-  Drawn: "neutral",
-  Void: "neutral",
-  Expired: "warning",
-  Claimed: "neutral",
+/** The contract's states in the words of players. */
+const STATES: Readonly<Record<MatchState, Readonly<{ tone: Tone; text: string }>>> = {
+  Created: { tone: "accent", text: "Waiting" },
+  Funded: { tone: "success", text: "In progress" },
+  Verification: { tone: "warning", text: "Checking result" },
+  Settled: { tone: "success", text: "Finished" },
+  Drawn: { tone: "neutral", text: "Draw" },
+  Void: { tone: "neutral", text: "Voided" },
+  Expired: { tone: "warning", text: "Closed" },
+  Claimed: { tone: "neutral", text: "Paid out" },
 };
 
-export const StateBadge = ({ state }: { state: MatchState }) => <Badge tone={STATE_TONES[state]}>{state}</Badge>;
+export const StateBadge = ({ state }: { state: MatchState }) => <Badge tone={STATES[state].tone}>{STATES[state].text}</Badge>;
 
 export const Notice = ({ tone, title, children }: { tone: Tone; title: string; children?: ReactNode }) => (
   <div className={`notice ${tone}`}>

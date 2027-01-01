@@ -57,15 +57,15 @@ export function errorText(code: RequestErrorCode, retryAfterMs: number | null = 
     case "PUBLIC_STAKED_DISABLED":
       return "Public $DUSK tables are turned off. Make a private one and send the link.";
     case "BALANCE_LOW":
-      return "Your public balance doesn’t cover the entry and the gas. Add test-DUSK from the faucet and try again.";
+      return "Not enough public $DUSK for the entry and network fee. Get free test $DUSK from the faucet.";
     case "ESCROW_FULL":
-      return "The escrow has no room for both entries right now. Try again after some games have been paid out.";
+      return "Too much $DUSK is in play right now. Try a smaller entry, or try again later.";
     case "ESCROW_PAUSED":
       return "New $DUSK games are paused right now. Casual games still work.";
     case "NOT_YOUR_TURN":
       return "It isn’t your turn.";
     case "ILLEGAL_MOVE":
-      return "The server refused that move.";
+      return "That move isn’t allowed.";
     case "STALE_PLY":
       return "The game had already moved on.";
     case "MATCH_OVER":

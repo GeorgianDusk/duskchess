@@ -14,6 +14,6 @@ export async function signIn(wallet: DuskWallet, api: Pick<Api, "challenge" | "v
   // The wallet refuses if it is on another chain or account than the one shown here.
   const signed = await wallet.signAuth({ domain, uri, nonce, statement, issuedAt, expiresAt, expected: { chainId, account } });
   if (signed.account !== account) throw new Error("The wallet signed with another account. Try again.");
-  if (!signed.message) throw new Error("This wallet version doesn’t return the text it signed. Update Dusk Wallet.");
+  if (!signed.message) throw new Error("Update Dusk Wallet, then sign in again.");
   return api.verify({ account, message: signed.message, signature: signed.signature });
 }

@@ -14,19 +14,26 @@ import {
   type MatchRecord,
   type RecoveryPlan,
 } from "@duskchess/escrow-client";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useBlocks, useChain } from "../chain/context";
+import { WalletButton } from "../components/Frame";
 import { Badge, Command, Field, Long, Notice, StateBadge, Steady } from "../components/ui";
 import { messageOf, useLive, useLoad, type Loaded } from "../lib/hooks";
 
-const BUTTONS = { cancel_match: "Cancel match", expire: "Expire match", claim: "Claim", claim_for: "Send it to its owner" };
-const FIRST = { cancel_match: "Cancel", expire: "Expire", claim: "Claim", claim_for: "Pay the owner" };
+const BUTTONS = { cancel_match: "Cancel match", expire: "Close match", claim: "Claim", claim_for: "Send to player" };
+/** The same steps before "with rusk-wallet". */
+const STEPS = { cancel_match: "Cancel", expire: "Close", claim: "Claim", claim_for: "Send" };
+
+const CHECKING = "Checking your matches…";
 
 type CallName = NonNullable<RecoveryPlan["fnName"]>;
 
 /** The match ID in a pasted ID or an old Phase 0 invite link, or null. */
 export const matchIdFrom = (text: string): string | null =>
   (/^(?:0x)?([0-9a-f]{64})$/i.exec(text.trim()) ?? /\/m\/([0-9a-f]{64})\/?$/i.exec(text.trim()))?.[1]?.toLowerCase() ?? null;
+
+/** Amounts come from the escrow client as "1 DUSK". Players know it as $DUSK. */
+const forPlayers = (words: string): string => words.replace(/(?<!\$)\bDUSK\b/g, () => "$DUSK");
 
 function actionFor(fn: CallName, matchId: string, player: string | null): EscrowAction | null {
   if (fn !== "claim_for") return { fn, matchId };
@@ -58,6 +65,14 @@ function StepCommand(props: {
   );
 }
 
+/** The backup for when the wallet's button fails. Most people never need it, so it starts closed. */
+const CommandLine = ({ children }: { children: ReactNode }) => (
+  <details className="command-line">
+    <summary>Use the command line instead</summary>
+    <div className="stack">{children}</div>
+  </details>
+);
+
 /** `readAt` is a height the record is at least as new as, so the step never mixes a new block with an old record. */
 function RecoverCard(props: {
   entry: ContractEntry;
@@ -79,10 +94,10 @@ function RecoverCard(props: {
   return (
     <li className="recover-card">
       <div className="title">
-        <h3>{plan.headline}</h3>
+        <h3>{forPlayers(plan.headline)}</h3>
         {match ? <StateBadge state={match.state} /> : null}
       </div>
-      <p>{plan.detail}</p>
+      <p>{forPlayers(plan.detail)}</p>
       <Long value={matchId} />
       {plan.fnName && action ? (
         <>
@@ -92,52 +107,42 @@ function RecoverCard(props: {
                 {BUTTONS[plan.fnName]}
               </button>
             ) : stale ? null : (
-              <span className="muted">Connect a wallet to do this here, or use the command below.</span>
+              <span className="muted">Connect your wallet to do this.</span>
             )}
-            {verdict && !verdict.ok ? <span className="muted">{verdict.reason}</span> : null}
+            {verdict && !verdict.ok ? <span className="muted">{forPlayers(verdict.reason)}</span> : null}
           </div>
-          {stale ? (
-            <p className="hint">This match may have changed, so its command is hidden until the match is read again.</p>
-          ) : (
-            <StepCommand
-              entry={entry}
-              fn={plan.fnName}
-              label={plan.then ? `First, ${FIRST[plan.fnName].toLowerCase()} with rusk-wallet` : `${FIRST[plan.fnName]} with rusk-wallet`}
-              matchId={matchId}
-              address={address}
-              player={plan.beneficiary}
-            />
-          )}
-          {plan.then && !stale ? (
-            <StepCommand
-              entry={entry}
-              fn={plan.then}
-              label={`Once that is final, ${FIRST[plan.then].toLowerCase()} with rusk-wallet`}
-              matchId={matchId}
-              address={address}
-              player={plan.beneficiary}
-            />
-          ) : null}
+          <CommandLine>
+            {stale ? (
+              <p className="hint">This match may have changed. Refresh before you use a command.</p>
+            ) : (
+              <StepCommand
+                entry={entry}
+                fn={plan.fnName}
+                label={plan.then ? `First, ${STEPS[plan.fnName].toLowerCase()} with rusk-wallet` : `${STEPS[plan.fnName]} with rusk-wallet`}
+                matchId={matchId}
+                address={address}
+                player={plan.beneficiary}
+              />
+            )}
+            {plan.then && !stale ? (
+              <StepCommand
+                entry={entry}
+                fn={plan.then}
+                label={`Once that is confirmed, ${STEPS[plan.then].toLowerCase()} with rusk-wallet`}
+                matchId={matchId}
+                address={address}
+                player={plan.beneficiary}
+              />
+            ) : null}
+          </CommandLine>
         </>
       ) : null}
     </li>
   );
 }
 
-function StaleNotice({ why, retry, title = "These records couldn't be refreshed" }: { why: string; retry: () => void; title?: string }) {
-  return (
-    <Notice tone="danger" title={title}>
-      <p>{why}</p>
-      <p>What you see may be out of date, so its buttons and commands are off. Try again, or use another node.</p>
-      <button type="button" onClick={retry}>
-        Try again
-      </button>
-    </Notice>
-  );
-}
-
 /** `catchingUp` is no failure: it ends by itself with the next look at the chain. */
-type Staleness = Readonly<{ why: string; catchingUp: boolean }>;
+type Staleness = Readonly<{ catchingUp: boolean }>;
 
 /** When the chain can't be read, no new block arrives to trigger a refresh, so that counts as a failed one. */
 function useStaleness(loaded: { data: { readAt: bigint } | null; error: string | null }): Staleness | null {
@@ -147,13 +152,22 @@ function useStaleness(loaded: { data: { readAt: bigint } | null; error: string |
   const error = loaded.error ?? tip.error;
   const why = staleRecords({ readAt, height: tip.height, error });
   // The height is polled on its own, so a record can be read before its first answer, or in the block after its last one.
-  return why === null ? null : { why, catchingUp: error === null && (tip.height === null || tip.height < readAt) };
+  return why === null ? null : { catchingUp: error === null && (tip.height === null || tip.height < readAt) };
 }
 
 /** Buttons and commands are off either way. Only a real failure is worth an alarm. */
-function Stale({ stale, ...rest }: { stale: Staleness | null; retry: () => void; title?: string }) {
+function Stale({ stale, retry }: { stale: Staleness | null; retry: () => void }) {
   if (!stale) return null;
-  return stale.catchingUp ? <p className="muted">Waiting for the latest block…</p> : <StaleNotice why={stale.why} {...rest} />;
+  return stale.catchingUp ? (
+    <p className="muted">Updating…</p>
+  ) : (
+    <Notice tone="danger" title="This list may be out of date.">
+      <p>Refresh before you claim.</p>
+      <button type="button" onClick={retry}>
+        Refresh
+      </button>
+    </Notice>
+  );
 }
 
 type Held = Awaited<ReturnType<typeof loadRecoverable>> & Readonly<{ readAt: bigint; status: EscrowStatus }>;
@@ -185,12 +199,14 @@ function HeldList({ found, earlier, ...props }: HeldProps & { found: Loaded<Held
   const { data } = found;
   if (!data) {
     return found.error ? (
-      <Notice tone="danger" title="Couldn't read this contract">
-        <p>{found.error}</p>
-        <p>This doesn't mean that nothing is there. Try another node.</p>
+      <Notice tone="danger" title="Couldn't load these matches.">
+        <p>You may still have $DUSK to claim. Try again.</p>
+        <button type="button" onClick={retry}>
+          Try again
+        </button>
       </Notice>
     ) : (
-      <p className="muted">Reading the contract…</p>
+      <p className="muted">{CHECKING}</p>
     );
   }
   const { matches, truncated, nextCursor } = data;
@@ -199,39 +215,41 @@ function HeldList({ found, earlier, ...props }: HeldProps & { found: Loaded<Held
     <>
       <Stale stale={stale} retry={retry} />
       {matches.length === 0 && !truncated && stale === null ? (
-        <p className="muted">{total ? "That was all. No more matches here hold DUSK for this account." : "No match here holds DUSK for this account."}</p>
+        <p className="muted">{total ? "That's all. Nothing more to claim for this wallet." : "Nothing to claim for this wallet."}</p>
       ) : null}
       {truncated && nextCursor === null ? (
-        <Notice tone="warning" title="This list may be incomplete">
-          <p>The contract holds more matches than could be searched. Look up any match that is missing by its ID below.</p>
+        <Notice tone="warning" title="There may be more matches.">
+          <p>If one is missing, find it by its ID under Advanced.</p>
         </Notice>
       ) : null}
-      <ul className="cards">
-        {matches.map(({ matchId, match, error }) =>
-          error ? (
-            <li key={matchId} className="recover-card">
-              <Long value={matchId} />
-              <p className="error-text">{error}</p>
-            </li>
-          ) : (
-            <RecoverCard
-              key={matchId}
-              entry={entry}
-              matchId={matchId}
-              match={match}
-              status={data.status}
-              viewer={viewer}
-              readAt={data.readAt}
-              stale={stale !== null}
-            />
-          )
-        )}
-      </ul>
+      {matches.length ? (
+        <ul className="cards">
+          {matches.map(({ matchId, match, error }) =>
+            error ? (
+              <li key={matchId} className="recover-card">
+                <Long value={matchId} />
+                <p className="error-text">Couldn't load this match. Try again in a minute.</p>
+              </li>
+            ) : (
+              <RecoverCard
+                key={matchId}
+                entry={entry}
+                matchId={matchId}
+                match={match}
+                status={data.status}
+                viewer={viewer}
+                readAt={data.readAt}
+                stale={stale !== null}
+              />
+            )
+          )}
+        </ul>
+      ) : null}
       {nextCursor === null ? null : more ? (
         <MoreHeld {...props} after={nextCursor} earlier={total} />
       ) : (
-        <Notice tone="warning" title="This list may be incomplete">
-          <p>The contract holds more matches than one search covers. Go on from here, or look up a match by its ID below.</p>
+        <Notice tone="warning" title="There may be more matches.">
+          <p>Load more, or find one by its ID under Advanced.</p>
           <button type="button" onClick={() => setMore(true)}>
             Load more matches
           </button>
@@ -246,7 +264,7 @@ function MoreHeld({ after, earlier, ...props }: HeldProps & { after: string; ear
   // The button that was pressed is gone, so the focus goes to what came in its place.
   useEffect(() => box.current?.focus({ preventScroll: true }), []);
   return (
-    <div ref={box} className="stack" tabIndex={-1} role="group" aria-label={`More matches in the ${props.entry.label}`}>
+    <div ref={box} className="stack" tabIndex={-1} role="group" aria-label={`${props.entry.label}, continued`}>
       <HeldList {...props} found={useHeld(props, after)} earlier={earlier} />
     </div>
   );
@@ -261,13 +279,15 @@ function ContractSection(props: HeldProps) {
     <section aria-label={entry.label}>
       <div className="title">
         <h2>{entry.label}</h2>
-        <Badge tone={entry.active ? "accent" : "neutral"}>{entry.active ? "In use" : "Old"}</Badge>
         {found.data?.status.paused ? <Badge tone="warning">Paused</Badge> : null}
       </div>
       <HeldList key={`${viewer}:${nodeUrl}`} {...props} found={found} earlier={0} />
     </section>
   );
 }
+
+/** What one escrow says about a match ID. `found` also stands for an escrow that couldn't be read, which says so itself. */
+type Answer = "pending" | "absent" | "found";
 
 /** One match ID in one escrow, read on its own, so an escrow that is slow or hangs can't hold back what another one says. */
 function OneContractLookup(props: {
@@ -276,10 +296,9 @@ function OneContractLookup(props: {
   viewer: string | null;
   lookups: number;
   retry: () => void;
-  /** Hears whether this escrow was read and has no such match. */
-  onAbsent: (id: ContractEntry["id"], absent: boolean) => void;
+  onAnswer: (id: ContractEntry["id"], answer: Answer) => void;
 }) {
-  const { entry, matchId, viewer, lookups, retry, onAbsent } = props;
+  const { entry, matchId, viewer, lookups, retry, onAnswer } = props;
   const { clientFor, nodeUrl, revision, tip } = useChain();
   const client = clientFor(entry);
   const found = useLive(
@@ -299,12 +318,11 @@ function OneContractLookup(props: {
   const stale = useStaleness(found);
   const { data } = found;
   const failed = data ? data.error : found.error;
-  const absent = data !== null && data.match === null && failed === null && stale === null;
-  useEffect(() => onAbsent(entry.id, absent), [onAbsent, entry.id, absent]);
+  const answer: Answer = !data && found.loading ? "pending" : data !== null && data.match === null && failed === null && stale === null ? "absent" : "found";
+  useEffect(() => onAnswer(entry.id, answer), [onAnswer, entry.id, answer]);
   return (
     <>
-      {!data && found.loading ? <p className="muted">Reading the {entry.label}…</p> : null}
-      <Stale stale={stale} title={`The ${entry.label} couldn't be refreshed`} retry={retry} />
+      <Stale stale={stale} retry={retry} />
       {data?.match ? (
         <ul className="cards">
           <RecoverCard
@@ -319,12 +337,17 @@ function OneContractLookup(props: {
         </ul>
       ) : null}
       {failed !== null ? (
-        <Notice tone="danger" title={`Couldn't read the ${entry.label}`}>
-          <p>{failed}</p>
-          <p>These commands need neither this page nor its driver. Each one works only when the match is in the right state.</p>
-          {(["cancel_match", "expire", "claim"] as const).map((fn) => (
-            <StepCommand key={fn} entry={entry} fn={fn} label={FIRST[fn]} matchId={matchId} address={viewer} player={null} />
-          ))}
+        <Notice tone="danger" title={`Couldn't check ${entry.label.toLowerCase()}.`}>
+          <p>Your match may still be there. Try again.</p>
+          <button type="button" onClick={retry}>
+            Try again
+          </button>
+          <CommandLine>
+            <p className="hint">Each command works only when the match is in the right state.</p>
+            {(["cancel_match", "expire", "claim"] as const).map((fn) => (
+              <StepCommand key={fn} entry={entry} fn={fn} label={STEPS[fn]} matchId={matchId} address={viewer} player={null} />
+            ))}
+          </CommandLine>
         </Notice>
       ) : null}
     </>
@@ -334,18 +357,16 @@ function OneContractLookup(props: {
 /** Looks for one match ID in every escrow. Give it a new `key` for another match or node, so no old answer counts. */
 function OneMatch(props: { matchId: string; viewer: string | null; lookups: number; retry: () => void }) {
   const { registry } = useChain();
-  const [absent, setAbsent] = useState<Readonly<Record<string, boolean>>>({});
-  const onAbsent = useCallback(
-    (id: string, now: boolean) => setAbsent((old) => ((old[id] ?? false) === now ? old : { ...old, [id]: now })),
-    []
-  );
-  // Only once every escrow has answered. One that is still being read, or couldn't be, may have the match.
-  const nowhere = registry.contracts.every((entry) => absent[entry.id]);
+  const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({});
+  const onAnswer = useCallback((id: string, now: Answer) => setAnswers((old) => (old[id] === now ? old : { ...old, [id]: now })), []);
+  const said = registry.contracts.map((entry) => answers[entry.id] ?? "pending");
   return (
     <>
-      {nowhere ? <p>No Dusk.Chess escrow has a match with this ID. Check the ID.</p> : null}
+      {said.includes("pending") ? <p className="muted">{CHECKING}</p> : null}
+      {/* Only once every escrow has answered. One that is still being read, or couldn't be, may have the match. */}
+      {said.every((answer) => answer === "absent") ? <p>No match with this ID. Check it and try again.</p> : null}
       {registry.contracts.map((entry) => (
-        <OneContractLookup key={entry.id} entry={entry} {...props} onAbsent={onAbsent} />
+        <OneContractLookup key={entry.id} entry={entry} {...props} onAnswer={onAnswer} />
       ))}
     </>
   );
@@ -375,7 +396,7 @@ function NodeForm() {
       <Field
         label="Dusk node"
         error={state.error}
-        hint={tip.facts ? `In use, on chainId 2, version ${tip.facts.version}` : "If this node is down, use any other testnet node."}
+        hint={tip.error ? `Not connected. ${tip.error}` : tip.facts ? `Connected · version ${tip.facts.version}` : "If this node is down, use any other testnet node."}
       >
         {(ids) => <input {...ids} className="mono" value={text} spellCheck={false} onChange={(e) => setText(e.target.value)} />}
       </Field>
@@ -402,7 +423,7 @@ function NodeForm() {
 
 function ContractFacts({ entry }: { entry: ContractEntry }) {
   const { clientFor, nodeUrl } = useChain();
-  const { data } = useLoad(() => clientFor(entry).readStatus(), `${entry.id}:${nodeUrl}`, "");
+  const { data, error } = useLoad(() => clientFor(entry).readStatus(), `${entry.id}:${nodeUrl}`, "");
   return (
     <li>
       <h3>{entry.label}</h3>
@@ -428,20 +449,70 @@ function ContractFacts({ entry }: { entry: ContractEntry }) {
           </div>
         ) : null}
       </dl>
+      {error ? <p className="error-text">{error}</p> : null}
     </li>
   );
 }
 
+/** One match, the connection and the contracts: for whoever wants to look closer, and for when something is broken. */
+function Advanced({ viewer, lookups, retry }: { viewer: string | null; lookups: number; retry: () => void }) {
+  const { registry, nodeUrl } = useChain();
+  const [text, setText] = useState("");
+  const [matchId, setMatchId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const lookUp = (event: FormEvent): void => {
+    event.preventDefault();
+    const id = matchIdFrom(text);
+    setMatchId(id);
+    setError(id ? null : "Paste the whole match ID. It has 64 characters.");
+    retry();
+  };
+  return (
+    <details className="advanced">
+      <summary>Advanced</summary>
+      <div className="advanced-body">
+        <p className="muted">This page works even when Dusk.Chess is offline.</p>
+        <section>
+          <h2>Can't find your match?</h2>
+          <form onSubmit={lookUp} className="stack">
+            <Field label="Match ID" error={error} hint="Copy the match ID from Match details or Verified on the game page.">
+              {(ids) => <input {...ids} className="mono" value={text} spellCheck={false} autoComplete="off" onChange={(e) => setText(e.target.value)} />}
+            </Field>
+            <button type="submit">Look up</button>
+          </form>
+          {matchId ? <OneMatch key={`${matchId}:${nodeUrl}`} matchId={matchId} viewer={viewer} lookups={lookups} retry={retry} /> : null}
+        </section>
+        <section>
+          <h2>Connection</h2>
+          <NodeForm />
+        </section>
+        <section>
+          <h2>Contracts</h2>
+          <ul className="contracts">
+            {registry.contracts.map((entry) => (
+              <ContractFacts key={entry.id} entry={entry} />
+            ))}
+          </ul>
+          {registry.problems.length ? (
+            <Notice tone="neutral" title="Current matches aren't available on this page">
+              {registry.problems.map((problem) => (
+                <p key={problem}>{problem}</p>
+              ))}
+            </Notice>
+          ) : null}
+        </section>
+      </div>
+    </details>
+  );
+}
+
 export function Recover() {
-  const { account, registry, nodeUrl, tip } = useChain();
+  const { account, registry, tip } = useChain();
   useBlocks();
   const [typed, setTyped] = useState("");
   const [asked, setAsked] = useState<string | null>(null);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [lookups, setLookups] = useState(0);
-  const [idText, setIdText] = useState("");
-  const [manualId, setManualId] = useState<string | null>(null);
-  const [idError, setIdError] = useState<string | null>(null);
   const viewer = asked ?? account;
   const retry = (): void => setLookups((n) => n + 1);
 
@@ -455,96 +526,50 @@ export function Recover() {
       setAccountError(messageOf(error));
     }
   };
-  const lookUpId = (event: FormEvent): void => {
-    event.preventDefault();
-    const id = matchIdFrom(idText);
-    setManualId(id);
-    setIdError(id ? null : "Paste a 64-character match ID.");
-    retry();
-  };
 
   return (
-    <div className="columns">
-      <div>
-        {tip.error ? (
-          <Notice tone="danger" title="The chain can't be read right now">
-            <p>{tip.error}</p>
-          </Notice>
-        ) : null}
-        <section>
-          <h1>Recover your stake</h1>
-          <p className="lead">
-            This page needs no Dusk.Chess server. It reads every Dusk.Chess escrow through a Dusk node and shows the one next step
-            for each match that holds your DUSK.
-          </p>
-          <form onSubmit={lookUp} className="stack">
-            <Field
-              label="Public account"
-              error={accountError}
-              hint={
-                account && !asked
-                  ? "Showing your connected account. Paste another to look it up instead."
-                  : "Looking needs no wallet. Connect one, or paste an account."
-              }
-            >
-              {(ids) => (
-                <input
-                  {...ids}
-                  className="mono"
-                  value={typed}
-                  placeholder={account ?? ""}
-                  spellCheck={false}
-                  autoComplete="off"
-                  onChange={(e) => setTyped(e.target.value)}
-                />
-              )}
-            </Field>
-            <button type="submit" className="primary">
-              Find my matches
-            </button>
-          </form>
-        </section>
-        {viewer
-          ? registry.contracts.map((entry) => (
-              <ContractSection key={entry.id} entry={entry} viewer={viewer} lookups={lookups} retry={retry} />
-            ))
-          : null}
-        <section>
-          <h2>Look up one match</h2>
-          <form onSubmit={lookUpId} className="stack">
-            <Field label="Match ID" error={idError}>
-              {(ids) => (
-                <input {...ids} className="mono" value={idText} spellCheck={false} onChange={(e) => setIdText(e.target.value)} />
-              )}
-            </Field>
-            <button type="submit">Look up</button>
-          </form>
-          {manualId ? (
-            <OneMatch key={`${manualId}:${nodeUrl}`} matchId={manualId} viewer={viewer} lookups={lookups} retry={retry} />
-          ) : null}
-        </section>
-      </div>
-      <aside>
-        <section>
-          <h2>Connection</h2>
-          <NodeForm />
-        </section>
-        <section>
-          <h2>Every Dusk.Chess escrow</h2>
-          <ul className="contracts">
-            {registry.contracts.map((entry) => (
-              <ContractFacts key={entry.id} entry={entry} />
-            ))}
-          </ul>
-          {registry.problems.length ? (
-            <Notice tone="neutral" title="No Phase 1 escrow in this build">
-              {registry.problems.map((problem) => (
-                <p key={problem}>{problem}</p>
-              ))}
-            </Notice>
-          ) : null}
-        </section>
-      </aside>
+    <div className="recover">
+      <section>
+        <h1>Get your $DUSK back</h1>
+        <p className="lead">If a match stopped early or didn't pay out, claim your entry or prize here.</p>
+        {account ? null : <WalletButton />}
+        <form onSubmit={lookUp} className="stack">
+          <Field
+            label="Public wallet address"
+            error={accountError}
+            hint={
+              account && !asked
+                ? "Showing your connected wallet. Paste another address to check that one."
+                : "Connect the wallet you played with, or paste its public address."
+            }
+          >
+            {(ids) => (
+              <input
+                {...ids}
+                className="mono"
+                value={typed}
+                placeholder={account ?? ""}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => setTyped(e.target.value)}
+              />
+            )}
+          </Field>
+          {/* One main action at a time: until there is an address to look up, that is the wallet. */}
+          <button type="submit" className={account || typed.trim() ? "primary" : undefined}>
+            Find my matches
+          </button>
+        </form>
+      </section>
+      {tip.error ? (
+        <Notice tone="danger" title="Can't check your matches right now.">
+          <p>Try again in a minute, or switch connection under Advanced.</p>
+        </Notice>
+      ) : null}
+      {viewer
+        ? registry.contracts.map((entry) => <ContractSection key={entry.id} entry={entry} viewer={viewer} lookups={lookups} retry={retry} />)
+        : null}
+      <Advanced viewer={viewer} lookups={lookups} retry={retry} />
     </div>
   );
 }

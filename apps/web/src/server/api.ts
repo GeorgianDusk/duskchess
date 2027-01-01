@@ -37,7 +37,7 @@ const API_MESSAGES: Readonly<Record<ApiErrorCode, string>> = {
   NOT_ENDED: "That game isn’t over yet.",
   NOT_YOURS: "Only the two players of that game can do this.",
   ALREADY_IN_MATCH: "Finish your current game first.",
-  LOGIN_REFUSED: "The server couldn’t confirm that signature. Sign in again.",
+  LOGIN_REFUSED: "Sign-in didn’t work. Try again.",
   LOGIN_UNAVAILABLE: "Wallet sign-in isn’t available right now. Casual games still work.",
   RATE_LIMITED: "That was too many tries. Wait a few seconds.",
   INTERNAL: "The server had a problem. Try again in a moment.",

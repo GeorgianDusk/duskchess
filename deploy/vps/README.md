@@ -4,7 +4,7 @@ Budget target **€5.99/month** for a Hetzner CX23 (2 vCPU, 4 GB RAM, 40 GB NVMe
 
 ## Quick Launch (3 steps)
 
-**Before you start:** order the server with Ubuntu 24.04 and your SSH key. In Cloudflare, add a proxied A record from the game domain to its IP address and set SSL/TLS to **Full (strict)**. The release runbook's approvals still apply.
+**Before you start**, order the server with Ubuntu 24.04 and an SSH key. Verify a second key login as root and keep the first connection open. Set up the [provider firewall and edge rules](#3-configure-the-edge) before exposing the service. The release runbook's approvals still apply.
 
 **1. Pack and upload.** In PowerShell, from the repository root:
 
@@ -33,11 +33,19 @@ Follow the [release runbook](../README.md) and its approval rules. These are tem
 
 ## 1. Prepare Linux and PostgreSQL
 
-`bootstrap-vps.sh` does sections 1 to 3. They explain the setup and let you do or repair any part by hand. The script allows SSH from anywhere. To restrict it, add the `$ADMIN_CIDR` rule below, then run `sudo ufw delete allow 22/tcp`. Running the script again keeps your rule.
+`bootstrap-vps.sh` sets up the host and Caddy. Apply the Hetzner and Cloudflare controls in section 3 separately. The initial local firewall allows SSH from anywhere. Restrict it at Hetzner first. For the same restriction on the host, add the `$ADMIN_CIDR` rule below for each approved source, test a new login and then run `sudo ufw delete allow 22/tcp`. Subsequent runs preserve the narrower SSH rules.
+
+The script skips SSH changes with a warning if the root key file is empty, unreadable as a public key or has unsafe ownership or write permissions. It checks `sshd -t`, the effective root settings and public-key access before reloading `ssh.service`. An earlier cloud-init directive can take precedence over `99-duskchess-hardening.conf`. A failed check or reload restores the previous file and stops setup. Inspect `sudo sshd -T` and the earlier drop-ins before retrying. Keep provider console access available. A parseable key alone cannot prove that you hold the corresponding private key.
+
+The kernel drop-in assumes a single symmetric uplink. Review strict IPv4 reverse-path filtering before using a VPN or asymmetric routes. After UFW starts, verify both address families and the effective kernel values. UFW and later system settings can change them.
 
 Use a fresh x86-64 systemd host. Install Node 24 at `/usr/bin/node`, PostgreSQL 17 server and client, Caddy 2.8+ with systemd, UFW, age and util-linux. Build off-host to leave RAM for games. Keep a second SSH session open and verify the admin rule before enabling UFW.
 
 ```sh
+grep -x 'IPV6=yes' /etc/default/ufw
+sudo sshd -t
+sudo sshd -T | grep -E '^(passwordauthentication|kbdinteractiveauthentication|pubkeyauthentication|permitrootlogin|maxauthtries|x11forwarding|allowagentforwarding) '
+sudo sysctl net.ipv4.tcp_syncookies net.ipv4.conf.{all,default}.rp_filter net.ipv{4,6}.conf.all.accept_redirects net.ipv4.conf.all.send_redirects net.ipv4.icmp_echo_ignore_broadcasts
 sudo ufw default deny incoming
 sudo ufw default allow outgoing
 sudo ufw allow from "$ADMIN_CIDR" to any port 22 proto tcp
@@ -84,7 +92,7 @@ Edit `game.env` with the database URL, the exact HTTPS origin and a stable rando
 
 ## 3. Configure the edge
 
-1. Set a proxied Cloudflare DNS record for the game domain, enable WebSockets and Full (strict) TLS. Disable caching for dynamic traffic including `/api/*`, `/ws` and `/healthz`. Allow HTTP-01 challenges through on port 80. Avoid redirects or challenges on `/.well-known/acme-challenge/*`.
+1. Apply the provider settings below. Use a proxied apex A record and a proxied `www` CNAME to the apex. Leave the recovery Pages record independent. Allow Caddy's HTTP-01 challenges through on port 80.
 2. Install [Caddyfile](Caddyfile) at `/etc/caddy/Caddyfile`. Its settings are in `/etc/duskchess/caddy.env`: `GAME_DOMAIN` and, as `CLOUDFLARE_CIDRS`, the current [Cloudflare IPv4 and IPv6 prefixes](https://www.cloudflare.com/ips/). `refresh-cloudflare-ips.sh` in step 3 writes both, and `duskchess-cf-ips.timer` refreshes the ranges weekly. It keeps the old ones if the answer is short, malformed or refused by `caddy validate`. It reloads Caddy only on a change, because a reload drops open sockets. Never trust all addresses. Caddy rejects other peers, derives the client IP from `CF-Connecting-IP`, and overwrites `X-Forwarded-For` for the loopback backend.
 3. Run `sudo systemctl edit caddy` and add the following drop-in.
 
@@ -106,7 +114,144 @@ sudo sed -n 's/^ENGINE_TOKEN=/Authorization: Bearer /p' /etc/duskchess/engine.en
 curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-Check the health JSON, HTTPS certificate, HTTP redirect and a real `/ws` session. Verify two clients get distinct IP-based limits and that supplied forwarding headers cannot override them. Only Caddy and SSH should be public. Never proxy ports 8081, 8082 or 5432.
+The host health commands above are for approved operations. The game health handler can read the chain tip. Use the separate checks below for a release check without chain access. Only Caddy and SSH should be public. Never proxy ports 8081, 8082 or 5432.
+
+### Hetzner Cloud Firewall
+
+Attach one firewall to the CX23 server, covering both address families. Enter the SSH sources first and test a second key login. Review every attached firewall for additional allows. Use these inbound rules and leave outbound rules empty so replies, DNS, ACME and updates work.
+
+| Protocol | Destination port | Source |
+|---|---:|---|
+| TCP | 22 | Your administrative public IPv4 `/32` and, if used, IPv6 `/128` or reviewed management network. Keep the current SSH source included during rollout. |
+| TCP | 80 | All Cloudflare IPv4 and IPv6 prefixes below, for HTTP-01 and redirects |
+| TCP | 443 | The same Cloudflare prefixes, for HTTPS and WSS |
+| All other unsolicited inbound traffic | All | Implicit deny. No additional allow rule, including UDP 443 or application ports. |
+
+This is an offline reference set. **Compare with the published [IPv4](https://www.cloudflare.com/ips-v4) and [IPv6](https://www.cloudflare.com/ips-v6) feeds before applying.** Use their current contents if different. Repeat for both ports. Split a rule by address family if needed.
+
+```text
+173.245.48.0/20
+103.21.244.0/22
+103.22.200.0/22
+103.31.4.0/22
+141.101.64.0/18
+108.162.192.0/18
+190.93.240.0/20
+188.114.96.0/20
+197.234.240.0/22
+198.41.128.0/17
+162.158.0.0/15
+104.16.0.0/13
+104.24.0.0/14
+172.64.0.0/13
+131.0.72.0/22
+2400:cb00::/32
+2606:4700::/32
+2803:f800::/32
+2405:b500::/32
+2405:8100::/32
+2a06:98c0::/29
+2c0f:f248::/32
+```
+
+The provider firewall filters direct traffic before it reaches the VPS. Source ranges identify the Cloudflare network shared by many customers. Keep the apex host check, Caddy's peer check and application controls. The weekly refresh updates **Caddy only**. Review the provider lists weekly too. Add new ranges before removing retired ones, reconcile both layers and rerun the comparison below.
+
+### Cloudflare Free settings
+
+This offline template uses four custom rules, one rate limit, two cache rules and two single redirects. Confirm field availability with the zone's expression validator before enabling each rule. Scope the rules to the game host as shown so recovery on `recover.duskchess.com` remains independent.
+
+| Setting | Value and reason |
+|---|---|
+| DNS, TLS and Network | Orange-cloud apex and `www`. Use **Full (strict)**, minimum TLS **1.2**, TLS 1.3 and WebSockets **on**. Wait for edge certificates for both names. Enable DNSSEC, publish the matching DS record at the registrar and verify delegation. |
+| HTTP to HTTPS | Use the scoped redirect below. Leave zone-wide **Always Use HTTPS off** while relying on HTTP-01. A blanket redirect can send a new certificate challenge to an unready strict-TLS origin. Keep port 80 reachable from Cloudflare. Maintain HTTPS on Pages independently. |
+| DDoS and managed WAF | Keep automatic DDoS protection and the Free managed ruleset enabled. Review Security Events for false positives. Keep zone-wide Under Attack mode off during normal operation. |
+| Bot Fight Mode | **Off.** Its browser challenges can interrupt non-JavaScript previews, unrecognized search or answer engines, API requests and the initial WebSocket handshake. Verified bot coverage varies. A custom WAF Skip rule cannot reliably exempt requests from Free Bot Fight Mode. |
+| Browser Integrity Check | **Off** for this configuration. A browser-header heuristic can reject legitimate non-browser readers and API clients. Use the scoped method and Origin checks below. |
+| AI Crawl Control | Disable blanket **Block AI bots**, AI Labyrinth and Cloudflare-managed robots content. Set **Allow** for OAI-SearchBot, ChatGPT-User, Claude-SearchBot and PerplexityBot wherever listed. Leave unlisted readers unrestricted on public GET/HEAD. For a discovery-first policy leave training crawlers allowed. If limiting reuse, block only positively identified training-only crawlers individually after reviewing their roles. A vendor-wide block can also remove search or user-requested retrieval. |
+| HTML and scripts | Disable Rocket Loader and HTML/script rewrites, including email obfuscation on game pages. Rewriting the inline bootstrap can invalidate the origin's CSP hash. |
+
+Googlebot, Bingbot and answer readers get the same public HTML and files as any visitor. For invite previews, `robots.txt` lets Discordbot, Twitterbot, TelegramBot and Slackbot fetch `/join/`. Other crawlers stay excluded. Invite pages still return `noindex, nofollow`. No JavaScript, cookies, bot classification or special user-agent string is required to fetch the page. Do not grant a global Skip on `cf.client.bot`, a verified category or a claimed name. An exclusion for verified bots alone would leave unclassified preview clients at risk. Keep the API, WebSocket and private routes protected for everyone.
+
+#### Custom WAF rules in order
+
+Choose **Block** for each. Keep the fifth slot free. Do not add a blanket challenge on HTML, discovery files, assets or ACME. An edge block returns a Cloudflare error, usually 403. Unrecognized paths reaching the app return 404.
+
+1. Block requests for hidden files, PHP and unused CMS paths.
+
+```text
+(http.host eq "duskchess.com" and not starts_with(http.request.uri.path, "/.well-known/") and (http.request.uri.path contains "/." or ends_with(lower(http.request.uri.path), ".php") or starts_with(lower(http.request.uri.path), "/wp-") or lower(http.request.uri.path) in {"/xmlrpc" "/phpmyadmin" "/cgi-bin"}))
+```
+
+2. Accept public reads, the API's actual write methods and WebSocket GET. Reserve `/api/session` for POST so the path-only rate limit counts session requests. Leave Cloudflare's own endpoints alone.
+
+```text
+(http.host eq "duskchess.com" and not starts_with(http.request.uri.path, "/cdn-cgi/") and not ((http.request.method in {"GET" "HEAD"} and http.request.uri.path ne "/api/session") or (http.request.method eq "POST" and (http.request.uri.path in {"/api/session" "/api/auth/verify"} or (starts_with(http.request.uri.path, "/api/matches/") and ends_with(http.request.uri.path, "/report")))) or (http.request.method eq "PATCH" and http.request.uri.path eq "/api/profile")))
+```
+
+3. Reject writes and socket handshakes missing the game Origin. Ordinary same-origin GET requests can omit it. The origin repeats these checks and validates the session. A supplied Origin alone never authenticates someone.
+
+```text
+(http.host eq "duskchess.com" and ((starts_with(http.request.uri.path, "/api/") and http.request.method in {"POST" "PATCH"}) or http.request.uri.path eq "/ws") and not any(http.request.headers["origin"][*] eq "https://duskchess.com"))
+```
+
+4. Keep detailed health checks on loopback. Point external uptime monitors at `/` and check for the expected HTML. Omit this rule if an existing monitor requires public health JSON. The origin separately limits health traffic.
+
+```text
+(http.host eq "duskchess.com" and http.request.uri.path eq "/healthz")
+```
+
+#### Rate limit
+
+Use the single Free rule with expression `(http.request.uri.path eq "/api/session")`, characteristic **IP**, threshold **30 requests per 10 seconds**, action **Block** for **10 seconds**. This path-only expression applies zone-wide, including any other host with that exact path. Pages recovery has no session endpoint. On the apex, rule 2 admits only POST there. Avoid a browser challenge on JSON. The origin independently caps all API requests at 30 per 10 seconds, new sessions at 30 per 10 minutes and upgrades at 30 per minute, counting each IPv4 address or IPv6 /64. These are refillable allowances. An existing cookie can resume without spending a creation token.
+
+#### Cache Rules in order
+
+1. **Bypass cache** for the game host by default, including HTML, recovery, `/api/*`, `/ws`, `/healthz` and ACME.
+
+```text
+(http.host eq "duskchess.com")
+```
+
+2. **Eligible for cache** only for these GET/HEAD objects. The later matching rule overrides the default. Choose **Use cache-control header if present, bypass cache if not** for Edge TTL and **Respect existing headers** for Browser TTL. Keep the default query-aware key. Never force a positive TTL on 404 or `no-store` responses.
+
+```text
+(http.host eq "duskchess.com" and http.request.method in {"GET" "HEAD"} and (starts_with(http.request.uri.path, "/assets/") or http.request.uri.path in {"/robots.txt" "/sitemap.xml" "/llms.txt" "/licences.txt" "/og-card.png" "/og-card.jpg" "/favicon.ico" "/icon.svg"}))
+```
+
+The origin sets 3,600 seconds for discovery and licence files, 86,400 for images and one year immutable for fingerprinted assets. Purge changed fixed URLs on release. The JPEG and ICO rules apply only when the build contains those files. The published card is PNG and the icon is SVG.
+
+#### Single Redirects in order
+
+Both use **Dynamic** target `concat("https://duskchess.com", http.request.uri.path)`, status **301** and **Preserve query string** enabled.
+
+1. `(http.host eq "www.duskchess.com")` sends both schemes directly to the apex. Caddy needs only the apex certificate.
+2. `(http.host eq "duskchess.com" and not ssl and not starts_with(http.request.uri.path, "/.well-known/acme-challenge/"))` upgrades public HTTP. Caddy handles an active HTTP-01 token before its automatic HTTP redirect. An arbitrary token cannot prove issuance. Check the real issuance and renewal logs.
+
+The Caddy body ceiling is 64 KB. All application HTTP bodies already fit the lower 8 KiB Fastify ceiling. WebSocket frames have a separate 4 KiB cap. Header and body reads time out after 10 and 15 seconds, idle HTTP connections after a minute. Upstream dial and response-header timeouts do not limit the lifetime of an upgraded game.
+
+### Read-only release checks without testnet calls
+
+Run these **after deployment** from the repository root. They request public documents only, execute no page scripts and create no game sessions. Do not request the origin's `/healthz` for this check, even with HEAD. A real WebSocket session, wallet injection and chain health belong to separate acceptance testing.
+
+```sh
+node deploy/vps/check-public.mjs --live
+curl -sSI 'http://duskchess.com/practice?src=check'
+curl -sSI 'https://www.duskchess.com/practice?src=check'
+curl -fsSI 'https://duskchess.com/og-card.png'
+curl -fsSI 'https://duskchess.com/og-card.png'
+```
+
+Expect both redirects to point to `https://duskchess.com/practice?src=check`. The Node check validates public canonical URLs, CSP, JSON-LD, preview tags, MIME types, cache headers, PNG dimensions, recovery and a real 404. With the cache warm at one location look for `CF-Cache-Status: HIT` on the card. A miss does not prove a block. For offline use run `node deploy/vps/check-public.mjs http://127.0.0.1:8080` against a local test server with the built site, direct proxy mode and no chain configuration.
+
+For the origin, save the Hetzner **server** and **firewall** JSON responses as `server.json` and `firewall.json` in a private working directory. Supply the official plain-text feeds and your actual approved management CIDRs. This compares the server address, attached firewall ID and applied status, protocols, ports and exact source sets without contacting the public IP.
+
+```sh
+curl -fsS https://www.cloudflare.com/ips-v4 -o ips-v4
+curl -fsS https://www.cloudflare.com/ips-v6 -o ips-v6
+node deploy/vps/check-firewall.mjs server.json firewall.json ips-v4 ips-v6 "$SERVER_IP" "$ADMIN_CIDR"
+```
+
+Inspect the configured rules in the provider dashboards, the effective UFW and SSH settings, Caddy validation and renewal logs, and Security Events for real preview and crawler requests. Confirm real unfurls after clearing cached cards. An ordinary HTTP response cannot prove bot identity, indexing, edge enforcement or protection from every flood. Use the isolated game-server tests for rate limits and admission decisions. Do not generate bursts on production.
 
 ## 4. Enable private stakes only after approval
 

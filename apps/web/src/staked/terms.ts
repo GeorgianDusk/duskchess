@@ -17,11 +17,18 @@ import type { MatchView } from "@duskchess/protocol";
 export type Deposit =
   /** `agreed` is false when this tab doesn't know what the person said yes to, so nothing here compared the entry with it. */
   | Readonly<{ ok: true; action: EscrowAction; agreed: boolean }>
-  | Readonly<{ ok: false; why: string }>;
+  /** `waits` is true when nothing is wrong and the next look at the chain may already allow it. */
+  | Readonly<{ ok: false; why: string; waits: boolean }>;
 
 export const sideOf = (color: "white" | "black"): Side => (color === "white" ? "White" : "Black");
 
-const no = (why: string): Deposit => ({ ok: false, why });
+const no = (why: string): Deposit => ({ ok: false, why, waits: false });
+const wait = (why: string): Deposit => ({ ok: false, why, waits: true });
+
+/** The page can't tell what this match is. */
+const UNVERIFIED = "We couldn’t verify this match. Don’t deposit. Reload the page.";
+/** The server says one thing, and the players, the contract or the chain say another. */
+const MISMATCH = "The match details don’t add up. Don’t deposit.";
 
 export async function planDeposit(input: {
   entry: ContractEntry | null;
@@ -34,9 +41,9 @@ export async function planDeposit(input: {
 }): Promise<Deposit> {
   const { entry, view, account, agreedLux, client } = input;
   const { escrow } = view;
-  if (!entry) return no("This build doesn’t know the $DUSK contract, so it can’t check the match.");
-  if (!escrow) return no("The server hasn’t sent the match terms yet.");
-  if (escrow.contractId !== entry.contractId) return no("The server named a different contract than the one this page was built for.");
+  if (!entry) return no(UNVERIFIED);
+  if (!escrow) return wait("The match details are still loading. Wait a moment.");
+  if (escrow.contractId !== entry.contractId) return no(UNVERIFIED);
   if (agreedLux !== null && agreedLux !== escrow.stakeLux) return no("The entry isn’t the one you agreed to.");
 
   const creates = escrow.creator === view.you;
@@ -45,11 +52,10 @@ export async function planDeposit(input: {
   try {
     opponent = parseAccount(escrow.opponentAccount, "The opponent");
     derived = await deriveMatchId(entry.contractId, creates ? account : opponent, escrow.salt);
-  } catch (error) {
-    return no(error instanceof Error ? error.message : "The match terms can’t be read.");
+  } catch {
+    return no(MISMATCH);
   }
-  if (opponent === account) return no("The server named your own account as the opponent.");
-  if (derived !== escrow.escrowMatchId) return no("The match ID doesn’t belong to these players and this contract.");
+  if (opponent === account || derived !== escrow.escrowMatchId) return no(MISMATCH);
 
   const stakeLux = BigInt(escrow.stakeLux);
   const creatorSide = sideOf(escrow.creator);
@@ -61,12 +67,12 @@ export async function planDeposit(input: {
   let match: Awaited<ReturnType<EscrowClient["readMatch"]>>;
   try {
     match = await client.readMatch(derived);
-  } catch (error) {
-    return no(error instanceof Error ? error.message : "The contract can’t be read.");
+  } catch {
+    return no(UNVERIFIED);
   }
-  if (!match) return no("The chain doesn’t show your opponent’s deposit yet.");
+  if (!match) return wait("Your opponent’s deposit is still confirming. Wait a moment.");
   if (creatorOf(match) !== opponent || opponentOf(match) !== account || match.creatorSide !== creatorSide || match.stakeLux !== stakeLux) {
-    return no("The match on chain has other players, colours or entries than the server says.");
+    return no(MISMATCH);
   }
   return { ok: true, agreed, action: { fn: "join_match", matchId: derived, stakeLux } };
 }

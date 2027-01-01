@@ -72,7 +72,7 @@ describe("the board and the clocks", () => {
     server.answers["match.move"] = () => ({ error: "ILLEGAL_MOVE" });
     await click(cell("e2"));
     await click(cell("e4"));
-    await until(() => text().includes("The server refused that move."));
+    await until(() => text().includes("That move isn’t allowed."));
     expect(cell("e4").getAttribute("aria-label")).toBe("e4, empty");
   });
 
@@ -123,7 +123,7 @@ describe("the board and the clocks", () => {
 
   it("stands still while the server restarts, and says whose fault it isn't", async () => {
     const { server } = await play({ ply: 2, moves: SCHOLARS_MATE.slice(0, 2), clocks: { white: 100_000, black: 90_000, running: null }, pausedByServer: true });
-    expect(status()).toBe("Server restarting — clocks paused");
+    expect(status()).toBe("Game paused. Clocks stopped.");
     expect(text()).toContain("Neither of you loses time.");
     await click(cell("g1"));
     expect(cell("g1").getAttribute("aria-pressed")).toBe("false");

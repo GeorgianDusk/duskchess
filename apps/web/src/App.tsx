@@ -7,6 +7,7 @@ import { Link } from "./components/Link";
 import { TxPanel } from "./components/TxPanel";
 import { Notice } from "./components/ui";
 import { startDelight } from "./lib/delight";
+import { describePage } from "./lib/page-meta";
 import { navigate, useRoute, type Route } from "./lib/route";
 import { CROWDED, errorText } from "./server/connection";
 import { useConnection, useServer } from "./server/context";
@@ -14,17 +15,6 @@ import { Join } from "./views/Join";
 import { Lobby } from "./views/Lobby";
 import { Licences, Practice, Profile, Recover, Watch } from "./views/pages";
 import { Play } from "./views/Play";
-
-const TITLES: Readonly<Record<Exclude<Route["name"], "play">, string>> = {
-  home: "Dusk.Chess",
-  join: "Join a game · Dusk.Chess",
-  watch: "Watch · Dusk.Chess",
-  practice: "Practice · Dusk.Chess",
-  profile: "Profile · Dusk.Chess",
-  recover: "Recover $DUSK · Dusk.Chess",
-  licences: "Licences · Dusk.Chess",
-  not_found: "Not found · Dusk.Chess",
-};
 
 function View({ route }: { route: Route }) {
   switch (route.name) {
@@ -104,9 +94,9 @@ export function App() {
   }, [summons, route.name]);
   // Nobody is pulled away from the recovery page or another game. They are told instead.
   const elsewhere = summons !== null && (route.name !== "play" || route.matchId !== summons) ? summons : null;
-  useEffect(() => {
-    if (route.name !== "play") document.title = TITLES[route.name];
-  }, [route.name]);
+  const where = Object.values(route).join("/");
+  // Before any effect of the page itself, because a game puts whose turn it is in the title.
+  useLayoutEffect(() => describePage(route), [where]);
 
   // Good news doesn't follow people to the next page. Anything unclear does.
   const settled = tx?.state.phase === "final" || tx?.state.phase === "not_sent";
@@ -135,7 +125,7 @@ export function App() {
             Practice
           </Link>
           <Link to={{ name: "recover" }} aria-current={current("recover")}>
-            Recover
+            Refunds
           </Link>
         </>
       }
@@ -143,13 +133,13 @@ export function App() {
       footerLinks={
         <>
           <Link to={{ name: "licences" }}>Licences</Link>
-          <Link to={{ name: "recover" }}>Recover $DUSK</Link>
+          <Link to={{ name: "recover" }}>Refunds</Link>
         </>
       }
     >
       <div ref={banners} className="banners">
         {outdated ? (
-          <Notice tone="warning" title="This page is older than the server">
+          <Notice tone="warning" title="A new version is ready">
             <button type="button" onClick={() => location.reload()}>
               Reload the page
             </button>
@@ -183,9 +173,9 @@ export function App() {
           </div>
         ) : null}
         {/* A game has its own place for it, beside the board. */}
-        {route.name === "play" ? null : <TxPanel plain={route.name !== "recover"} />}
+        {route.name === "play" ? null : <TxPanel />}
       </div>
-      <Boundary key={Object.values(route).join("/")}>
+      <Boundary key={where}>
         <Suspense fallback={null}>
           <View route={route} />
         </Suspense>

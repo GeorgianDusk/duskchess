@@ -8,6 +8,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { resolvePackages } from "../scripts/dependencies";
 import { notices, NOTICES } from "../scripts/licences";
 import { BOARDS, PIECE_SETS, THEME_PAIRINGS, type BoardId } from "../src/board/theme";
+import { RING, ROOK } from "../src/components/RookMoon";
+import { PAGE_META, robotsOf, SITE } from "../src/lib/page-meta";
 import { DEFAULT_SITE_THEME, SITE_THEME_KEY, SITE_THEMES } from "../src/lib/site-theme";
 import { LICENSED, PIECES } from "../src/views/Licences";
 import { contrast, filesIn, importsFrom, isCopyleft, licenceProblems, lightProblems, recoveryProblems, REPO, slash, strayColours, svgProblems, tokensOf, WEB, type Graph } from "./guards";
@@ -16,7 +18,7 @@ const read = (path: string): string => readFileSync(resolve(WEB, path), "utf8");
 const sha256 = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
 const SOURCES = filesIn(resolve(WEB, "src"), /\.(?:tsx?|css)$/);
 const PAGES = ["index.html", "recover.html"];
-const FOOTER = "Dusk.Chess is a personal project by George. It is not an official Dusk product. Testnet only (dusk:2): test-DUSK has no value.";
+const FOOTER = "Dusk.Chess is an independent app built on Dusk. Not an official Dusk product. Testnet only (dusk:2): test-DUSK has no value.";
 
 describe("1. the recovery page needs nobody's server", () => {
   const graph = importsFrom("src/recover-main.tsx");
@@ -104,12 +106,120 @@ describe("the built pages", () => {
   it("use only relative addresses, so they work in any folder", () => {
     for (const page of PAGES) {
       const html = String((output.find((o) => o.fileName === page) as Rolldown.OutputAsset).source);
-      const addresses = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => m[1]!);
+      const addresses = loadedBy(html);
       expect(addresses.length, page).toBeGreaterThanOrEqual(3);
       expect(addresses.filter((address) => !address.startsWith("./")), page).toEqual([]);
       expect(addresses.filter((address) => address.includes("icon")), page).toEqual(["./icon.svg"]);
       expect(read(page), page).toContain('<link rel="icon" href="./icon.svg" type="image/svg+xml" />');
     }
+  });
+
+  it("would notice a file from a fixed address, and lets only this site's own name and the links for readers without scripts be one", () => {
+    const named = `<link rel="canonical" href="${SITE}" /><noscript><a href="https://x.example">x</a></noscript>`;
+    expect(loadedBy(named)).toEqual([]);
+    for (const planted of ['<script src="/a.js"></script>', `<link rel="stylesheet" href="${SITE}a.css">`, '<link rel="icon" href="/icon.svg">', '<link rel="canonical" href="https://x.example/" />', '<a href="/practice">x</a>']) {
+      expect(loadedBy(named + planted).filter((address) => !address.startsWith("./")), planted).toHaveLength(1);
+    }
+  });
+});
+
+/** Every address in a page that has to work in any folder: all but its published name, and links that only show without scripts. */
+function loadedBy(html: string): string[] {
+  const rest = html.replace(`<link rel="canonical" href="${SITE}" />`, "").replace(/<noscript>[\s\S]*?<\/noscript>/g, "");
+  return [...rest.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => m[1]!);
+}
+
+describe("what search engines, answer engines and link previews read", () => {
+  const html = read("index.html");
+  const meta = (page: string, name: string): string | undefined => new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)" />`).exec(page)?.[1];
+  const shipped = (name: string): string => read(`public/${name}`);
+  type Node = Record<string, unknown> & { "@type": string | string[] };
+  const graph = (JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html)![1]!) as { "@graph": Node[] })["@graph"];
+
+  it("says the same as the app does once it runs, in every place that is read without it", () => {
+    const { title, description } = PAGE_META.home;
+    expect(html).toContain(`<title>${title}</title>`);
+    for (const name of ["og:title", "twitter:title"]) expect(meta(html, name), name).toBe(title);
+    for (const name of ["description", "og:description", "twitter:description"]) expect(meta(html, name), name).toBe(description);
+    expect(meta(html, "robots")).toBe(robotsOf("home"));
+    expect(html).toContain(`<link rel="canonical" href="${SITE}" />`);
+    expect(meta(html, "og:url")).toBe(SITE);
+    const recover = read("recover.html");
+    expect([meta(recover, "og:title"), meta(recover, "description"), meta(recover, "og:description")]).toEqual([PAGE_META.recover.title, PAGE_META.recover.description, PAGE_META.recover.description]);
+    expect(meta(recover, "robots")).toBe("noindex");
+    // Discord draws its bar in this one. The app puts the theme's own colour there as soon as it runs.
+    for (const page of PAGES) expect(meta(read(page), "theme-color"), page).toBe("#43F5A1");
+  });
+
+  it("names a card that is there, as large as it says and small enough for every preview", () => {
+    for (const name of ["og:image", "twitter:image"]) expect(meta(html, name), name).toBe(`${SITE}og-card.png`);
+    expect(meta(html, "twitter:card")).toBe("summary_large_image");
+    const card = readFileSync(resolve(WEB, "public/og-card.png"));
+    expect(card.subarray(1, 4).toString("latin1")).toBe("PNG");
+    expect([card.readUInt32BE(16), card.readUInt32BE(20)].map(String)).toEqual([meta(html, "og:image:width"), meta(html, "og:image:height")]);
+    expect(card.length).toBeLessThan(150_000);
+  });
+
+  it("has the mark of the header in the browser's tab, on a dark plate of its own, in a drawing that is only a drawing", () => {
+    const icon = shipped("icon.svg");
+    expect(svgProblems(icon)).toEqual([]);
+    expect([...icon.matchAll(/ d="([^"]+)"/g)].map((m) => m[1])).toEqual([RING, ROOK]);
+    const [plate = "", ring = "", rook = ""] = [...icon.matchAll(/fill="(#[0-9A-F]{6})"/g)].map((m) => m[1]!);
+    expect(icon).toMatch(/<rect width="64" height="64" rx="\d+" fill="#0A0D1A"\/>/);
+    // So neither of them gets lost, whatever colour the tab has.
+    for (const part of [ring, rook]) expect(contrast(part, plate), part).toBeGreaterThan(7);
+  });
+
+  it("describes the site, the app and five questions as data", () => {
+    expect(graph.map((node) => node["@type"])).toEqual(["WebSite", ["WebApplication", "VideoGame"], "FAQPage"]);
+    for (const node of graph.slice(0, 2)) expect(node).toMatchObject({ name: "Dusk.Chess", url: SITE, description: PAGE_META.home.description });
+    const questions = graph[2]!.mainEntity as { name: string; acceptedAnswer: { text: string } }[];
+    expect(questions).toHaveLength(5);
+    for (const { name, acceptedAnswer } of questions) expect([name.endsWith("?"), acceptedAnswer.text.length > 80], name).toEqual([true, true]);
+  });
+
+  it("lets everyone read the public pages, and nobody the games, the invites and the API", () => {
+    const robots = shipped("robots.txt");
+    const groups = robots.split(/\n\n/).filter((group) => /^User-agent/m.test(group));
+    const closed = ["/api/", "/ws", "/play/", "/watch/", "/join/", "/recover", "/recover.html"];
+    const PREVIEWS = ["Discordbot", "Twitterbot", "TelegramBot", "Slackbot"];
+    const named = (group: string): string[] => [...group.matchAll(/^User-agent: (.+)$/gm)].map((m) => m[1]!);
+    expect(groups.map(named)).toEqual([expect.arrayContaining(["Googlebot", "Bingbot", "OAI-SearchBot", "ClaudeBot"]), PREVIEWS, ["*"]]);
+    // A crawler reads only the group with its own name, so every group needs all of the rules.
+    for (const group of groups) {
+      // An invite is sent to be seen, so what draws the card of a shared link may fetch it. Its page still says noindex.
+      const previews = named(group).join() === PREVIEWS.join();
+      expect([...group.matchAll(/^Disallow: (.+)$/gm)].map((m) => m[1])).toEqual(previews ? closed.filter((path) => path !== "/join/") : closed);
+      expect([...group.matchAll(/^Allow: (.+)$/gm)].map((m) => m[1])).toEqual(previews ? ["/", "/join/"] : ["/"]);
+    }
+    expect(robotsOf("join")).toBe("noindex, nofollow");
+    expect(groups.at(-1)).toMatch(/^User-agent: \*\n/);
+    expect(robots).toContain(`Sitemap: ${SITE}sitemap.xml`);
+    const listed = [...shipped("sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]!);
+    expect(listed).toEqual(["", "practice", "profile", "licences"].map((path) => SITE + path));
+    for (const url of listed) expect(closed.filter((path) => new URL(url).pathname.startsWith(path)), url).toEqual([]);
+  });
+
+  it("gives answer engines a summary in the form of llmstxt.org", () => {
+    const [title, blank, summary] = shipped("llms.txt").replaceAll("\r\n", "\n").split("\n");
+    expect([title, blank, summary?.startsWith("> ")]).toEqual(["# Dusk.Chess", "", true]);
+    const sections = shipped("llms.txt").split(/^## /m).slice(1);
+    expect(sections.length).toBeGreaterThan(1);
+    for (const line of sections.flatMap((section) => section.trim().split(/\r?\n/).slice(2))) expect(line).toMatch(/^- \[[^\]]+\]\(https:\/\/[^)]+\): \S/);
+  });
+
+  it("presents an independent app everywhere, and nobody's private one", () => {
+    const files = filesIn(WEB, /\.(?:tsx?|html|css|txt|xml|md|json)$/);
+    expect(files.length).toBeGreaterThan(60);
+    const old = /personal[ -]project|\bby[ ]George\b/i;
+    expect(files.filter((path) => old.test(readFileSync(path, "utf8"))).map((path) => slash(relative(WEB, path)))).toEqual([]);
+    expect(old.test(["a personal", "project"].join(" "))).toBe(true);
+    // A word from the poker table, for a fee that isn't there.
+    const poker = /\brake\b/i;
+    expect(files.filter((path) => poker.test(readFileSync(path, "utf8"))).map((path) => slash(relative(WEB, path)))).toEqual([]);
+    expect(poker.test("Zero-ra" + "ke")).toBe(true);
+    expect(html).toContain(FOOTER);
+    expect(shipped("llms.txt")).toContain("not an official Dusk product");
   });
 });
 
@@ -118,8 +228,8 @@ describe("2. dark only, with the notice on both pages", () => {
   const { ink = "" } = tokensOf(css, ":root");
 
   it("names the recovery page by what it gives back", () => {
-    expect(read("recover.html")).toContain("<title>Recover $DUSK · Dusk.Chess</title>");
-    expect(read("src/App.tsx")).toContain('recover: "Recover $DUSK · Dusk.Chess"');
+    expect(read("recover.html")).toContain("<title>Get your $DUSK back · Dusk.Chess</title>");
+    expect(PAGE_META.recover.title).toBe("Get your $DUSK back · Dusk.Chess");
   });
 
   it.each(PAGES)("%s declares a dark page", (page) => {

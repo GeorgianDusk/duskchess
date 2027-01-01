@@ -1,8 +1,9 @@
 /** Amounts, from what a person types to what every page shows, exact to the last LUX. And the links to the wallet. */
+import { MAX_PLIES, TERMINATION } from "@duskchess/game-record";
 import { MAX_STAKE_LUX } from "@duskchess/protocol";
 import { describe, expect, it } from "vitest";
 import { duskWalletExtension } from "../src/config/links";
-import { duskText, parseDuskInput, plainDusk, potText, stakeText } from "../src/lib/format";
+import { duskText, endText, parseDuskInput, plainDusk, potText, stakeText } from "../src/lib/format";
 import { quickPicks } from "../src/views/lobby/CreateTable";
 
 const DUSK = 1_000_000_000n;
@@ -49,9 +50,9 @@ describe("parseDuskInput", () => {
 
   it("keeps to the contract's limit, up to the last LUX", () => {
     expect(why("2", 2n * DUSK)).toBeNull();
-    expect(why("2.000000001", 2n * DUSK)).toBe("Max entry on this contract is 2 $DUSK.");
-    expect(why("500", 2n * DUSK)).toBe("Max entry on this contract is 2 $DUSK.");
-    expect(why("2501", 2_500n * DUSK)).toBe("Max entry on this contract is 2,500 $DUSK.");
+    expect(why("2.000000001", 2n * DUSK)).toBe("Max entry is 2 $DUSK.");
+    expect(why("500", 2n * DUSK)).toBe("Max entry is 2 $DUSK.");
+    expect(why("2501", 2_500n * DUSK)).toBe("Max entry is 2,500 $DUSK.");
   });
 
   it("stops where the prize would no longer fit, whatever the contract says", () => {
@@ -97,6 +98,10 @@ it.each([
 ])("offers only amounts that a contract with a limit of %s takes", (max, picks) => {
   expect(quickPicks(max).map(plainDusk)).toEqual(picks);
   for (const pick of quickPicks(max)) expect(parseDuskInput(plainDusk(pick), max)).toEqual({ ok: true, lux: pick });
+});
+
+it("counts the longest game the way players do, in moves of both sides", () => {
+  expect(endText({ result: 3, termination: TERMINATION.MOVE_CAP }, null).how).toBe(`at the ${MAX_PLIES / 2}-move limit`);
 });
 
 describe("the wallet's extension", () => {

@@ -192,7 +192,7 @@ describe("the store", () => {
 
 describe("FENs", () => {
   it.each([
-    ["", /Paste a FEN first/],
+    ["", /Paste a position first/],
     ["hello", /six space-delimited fields/],
     ["8/8/8/8/8/8/8/8 w - - 0 1", /king/],
     ["rnbqkbnr/pppppppp/9/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", /too many squares/],
@@ -475,13 +475,13 @@ describe("the practice page", () => {
     expect(now().cursor).toBe(5);
   });
 
-  it("is in the menu between Play and Recover", async () => {
+  it("is in the menu between Play and Refunds", async () => {
     await openPage();
     const links = [...document.querySelectorAll('nav[aria-label="Main"] a')];
     expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
       ["Play", "./"],
       ["Practice", "practice"],
-      ["Recover", "recover"],
+      ["Refunds", "recover"],
     ]);
   });
 
@@ -596,7 +596,7 @@ describe("the practice page", () => {
     await preset("Lucena Position");
     expect(cell("b7").getAttribute("aria-label")).toBe("b7, white pawn");
     await click(tab("Position & PGN"));
-    const form = [...document.querySelectorAll("form")].find((f) => f.textContent?.includes("Load a FEN"))!;
+    const form = [...document.querySelectorAll("form")].find((f) => f.textContent?.includes("Load a position (FEN)"))!;
     const input = form.querySelector("input")!;
     await type(input, "8/8/8 w");
     await submit(form);
@@ -654,7 +654,7 @@ describe("the practice page", () => {
     expect(await problems()).toEqual([]);
     act(() => void practice.loadPreset(STANDARD_FEN, ["f2f3", "e7e5", "g2g4", "d8h4"]));
     await click(tab("Position & PGN"));
-    const form = [...document.querySelectorAll("form")].find((f) => f.textContent?.includes("Load a FEN"))!;
+    const form = [...document.querySelectorAll("form")].find((f) => f.textContent?.includes("Load a position (FEN)"))!;
     await submit(form);
     expect(await problems()).toEqual([]);
   });

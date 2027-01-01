@@ -68,7 +68,7 @@ export function buildRegistry(options: {
   const { driverBase, phase1ContractId } = options;
   const phase0: ContractEntry = Object.freeze({
     id: "phase0",
-    label: "Phase 0 escrow",
+    label: "Older matches",
     contractId: PHASE0_CONTRACT_ID,
     driverUrl: `${driverBase}${PHASE0_DRIVER_FILE}`,
     driverSha256: PHASE0_DRIVER_SHA256,
@@ -88,7 +88,7 @@ export function buildRegistry(options: {
   }
   const phase1: ContractEntry = Object.freeze({
     id: "phase1",
-    label: "Phase 1 escrow",
+    label: "Current matches",
     contractId,
     driverUrl: `${driverBase}${PHASE1_DRIVER_FILE}`,
     driverSha256: PHASE1_DRIVER_SHA256,

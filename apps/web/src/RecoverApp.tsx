@@ -12,13 +12,13 @@ export const RecoverApp = () => (
     }
     nav={
       <a href="#/recover" aria-current="page">
-        Recover
+        Refunds
       </a>
     }
     footerLinks={
       <>
         <a href="licences.txt">Licences</a>
-        <a href="#/recover">Recover $DUSK</a>
+        <a href="#/recover">Refunds</a>
       </>
     }
   >

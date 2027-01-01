@@ -89,7 +89,7 @@ function ReadyCheck({ view }: { view: MatchView }) {
       <ReadyCountdown deadline={view.readyDeadline} />
       <h2>{ready ? `Waiting for ${view[other(view.you)]}` : "Are you ready?"}</h2>
       <p>
-        {stakeLux === null ? "The server hasn’t said what the entry is, so you can’t agree to it yet. " : `${view.time}, ${stakeText(stakeLux)} entry each. `}
+        {stakeLux === null ? "Loading the entry amount… " : `${view.time}, ${stakeText(stakeLux)} entry each. `}
         You both say yes before the time runs out. Nothing is paid yet.
       </p>
       {ready ? null : (
@@ -194,7 +194,7 @@ function statusOf(match: MatchState, myTurn: boolean): string {
     case "ABORTED":
       return "This game was called off";
     default:
-      if (view.pausedByServer) return "Server restarting — clocks paused";
+      if (view.pausedByServer) return "Game paused. Clocks stopped.";
       return pending ? "Sending your move" : myTurn ? "Your move" : `${title(other(view.you))} to move`;
   }
 }
@@ -286,7 +286,7 @@ function Game({ match }: { match: MatchState }) {
           </Notice>
         ) : null}
         {live && view.pausedByServer ? (
-          <Notice tone="warning" title="Server restarting — clocks paused">
+          <Notice tone="warning" title="Game paused. Clocks stopped.">
             <p>The game goes on from the last move once you’re both back. Neither of you loses time.</p>
           </Notice>
         ) : null}
@@ -302,7 +302,7 @@ function Game({ match }: { match: MatchState }) {
         ) : null}
         {view.phase === "READY_CHECK" ? <ReadyCheck view={view} /> : null}
         {hasEscrow(view) ? <StakedPanel view={view} /> : null}
-        {tx && saidByStake(tx.state, view) ? null : <TxPanel plain />}
+        {tx && saidByStake(tx.state, view) ? null : <TxPanel />}
         {view.phase === "ABORTED" && !view.escrow ? <p>Someone wasn’t ready, or the seat was given up. Nothing was signed or paid.</p> : null}
         {live || view.end ? <MoveList moves={view.moves} over={view.end !== null} /> : null}
         {live ? (
@@ -360,7 +360,7 @@ export function Play({ matchId }: { matchId: string }) {
   }
   return (
     <section className="narrow">
-      <h1>{link === "online" ? "Loading your game" : "Connecting to the game server"}</h1>
+      <h1>{link === "online" ? "Loading your game" : "Connecting…"}</h1>
       <p className="muted">This normally takes a second.</p>
     </section>
   );

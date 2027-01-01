@@ -1,4 +1,4 @@
-/** Shared test parts. The accounts, signature and match ID are from crates/escrow-types/tests/vectors.rs. */
+/** Shared test parts. The accounts, signature and match ID are the golden vector from spec §8. */
 import {
   createDuskContract,
   createDuskWallet,
@@ -34,7 +34,7 @@ export const STAKE = 1_000_000_000n;
 /** The Phase 1 shape: 100 DUSK cap and paged reads. */
 export const ENTRY: ContractEntry = {
   id: "phase1",
-  label: "Phase 1 escrow",
+  label: "Current matches",
   contractId: CONTRACT,
   driverUrl: "/drivers/chess_escrow_p1_driver.wasm",
   driverSha256: "dd".repeat(32),
@@ -45,7 +45,7 @@ export const ENTRY: ContractEntry = {
 export const OLD_ENTRY: ContractEntry = {
   ...ENTRY,
   id: "phase0",
-  label: "Phase 0 escrow",
+  label: "Older matches",
   driverUrl: "/drivers/chess_escrow_p0_driver.wasm",
   supportsPaging: false,
   active: false,

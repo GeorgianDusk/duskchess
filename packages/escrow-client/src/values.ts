@@ -23,8 +23,8 @@ export function toU64(value: unknown, label = "value"): bigint {
 
 /** A stake in LUX. The upper limit belongs to the contract, so `evaluateAction` checks it against `get_status()`. */
 export function validateStakeLux(value: unknown): bigint {
-  const lux = toU64(value, "The stake");
-  if (lux === 0n) throw new ValueError("The stake must be more than zero.");
+  const lux = toU64(value, "The entry");
+  if (lux === 0n) throw new ValueError("The entry must be more than zero.");
   return lux;
 }
 
@@ -55,12 +55,14 @@ export function hexOfBytes32(value: unknown, label: string): string {
 }
 
 /** A public Dusk account: base58 of 96 bytes. */
-export function parseAccount(value: string, label = "The account"): string {
+export function parseAccount(value: string, label?: string): string {
   const account = value.trim();
   try {
     accountToHex(account);
   } catch {
-    throw new ValueError(`${label} must be a public Dusk account.`);
+    throw new ValueError(
+      label ? `${label}'s address isn't a public Dusk address.` : "That isn't a public Dusk address. Copy it from your wallet and try again."
+    );
   }
   return account;
 }

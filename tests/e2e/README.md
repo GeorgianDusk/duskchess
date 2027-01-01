@@ -1,7 +1,7 @@
 # End-to-end tests
 
-Two browsers play DuskChess against the real game server and a real PostgreSQL. Covers §6.2 of
-`docs/phase1-architecture.md`, and K1, K2, K6 and K12 of §6.3.
+Two browsers play Dusk.Chess against the real game server and a real PostgreSQL. Covers Â§6.2 of
+`docs/phase1-architecture.md`, and K1, K2, K6 and K12 of Â§6.3.
 
 ```
 pnpm test:e2e                      # everything, about 40 s
@@ -17,7 +17,7 @@ Only one run at a time: Vite refuses a second build of `apps/web`.
 
 | Part | In these tests |
 |---|---|
-| Web app | Built from the current source for contract `cc…cc`, into a temporary folder. `apps/web/dist` isn't touched |
+| Web app | Built from the current source for contract `ccâ€¦cc`, into a temporary folder. `apps/web/dist` isn't touched |
 | Game server | A process of its own. `src/main.ts` for casual games. `harness/staked-server.ts` for staked ones, which is the same with shorter waits in the settlement worker |
 | PostgreSQL | Real, with one throwaway schema per test |
 | Contract drivers | Real. They encode and decode every call and every answer |
@@ -28,7 +28,7 @@ Only one run at a time: Vite refuses a second build of `apps/web`.
 | Part | Stand-in |
 |---|---|
 | Dusk node and escrow | `harness/node.ts` and `harness/chain.ts`. The rules follow the contract's source, but this is **not** the compiled contract |
-| Signer daemon | `harness/referee.ts`, with the rules of §2.5 |
+| Signer daemon | `harness/referee.ts`, with the rules of Â§2.5 |
 | `chain-helper` | `harness/chain-helper.ts`, with the same command line |
 | Engine | Says `CLEAR` or `FLAGGED`, as the test asks |
 | Dusk Wallet | `harness/wallet.ts`. Signatures are valid curve points that depend on every signed byte, but no BLS |

@@ -89,15 +89,15 @@ const txHashOf = (value: unknown): string | null =>
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 const TITLES: Readonly<Record<EscrowAction["fn"], string>> = {
-  create_match: "Create DuskChess match",
-  join_match: "Join DuskChess match",
-  cancel_match: "Cancel DuskChess match",
-  begin_verification: "Commit DuskChess game hash",
-  settle: "Settle DuskChess match",
-  expire: "Expire DuskChess match",
-  claim: "Claim DuskChess payout",
-  claim_for: "Send DuskChess payout to its owner",
-  set_paused: "Change DuskChess pause switch",
+  create_match: "Deposit your Dusk.Chess entry",
+  join_match: "Deposit your Dusk.Chess entry",
+  cancel_match: "Cancel Dusk.Chess match",
+  begin_verification: "Submit Dusk.Chess game",
+  settle: "Submit Dusk.Chess result",
+  expire: "Close Dusk.Chess match",
+  claim: "Claim your $DUSK from Dusk.Chess",
+  claim_for: "Send Dusk.Chess payout to its owner",
+  set_paused: "Change Dusk.Chess pause setting",
 };
 
 /** What the wallet shows before someone approves, in the words of the app: an entry each, and a prize for the winner. */
@@ -133,7 +133,7 @@ export function createEscrowClient(parts: {
     const info = await node.info();
     if (info.chainId !== TESTNET_CHAIN_NUMBER) {
       throw new DeploymentError(
-        `This node is on ${info.chainId === null ? "an unknown chain" : `chain ${info.chainId}`}. DuskChess only works on ${TESTNET_CHAIN_ID}.`
+        `This node is on ${info.chainId === null ? "an unknown chain" : `chain ${info.chainId}`}. Dusk.Chess only works on ${TESTNET_CHAIN_ID}.`
       );
     }
     const config = info.json.vm_config;
@@ -259,7 +259,7 @@ export function createEscrowClient(parts: {
         return readAllPages(async (cursor) => decodeFundsPage(await read("matches_with_funds_page", [player, bytes32(cursor)])), after);
       }
       // Without this, the same first 500 would come back and look like the ones behind them.
-      if (after !== undefined) throw new ValueError("This escrow can't continue a list of matches.");
+      if (after !== undefined) throw new ValueError("This contract can't load more matches.");
       const ids = await read("matches_with_funds", player);
       if (!Array.isArray(ids)) throw new ValueError("The list of matches can't be read.");
       return { ids: ids.map((id) => hexOfBytes32(id, "A match ID")), truncated: ids.length >= UNPAGED_LIMIT, nextCursor: null };

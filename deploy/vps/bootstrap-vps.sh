@@ -128,6 +128,12 @@ check_bundle() {
         printf '  missing: %s\n' "${missing[@]}" >&2
         die "the bundle in $BUNDLE is incomplete. Build it with package-upload.ps1"
     fi
+    for file in robots.txt sitemap.xml llms.txt og-card.png; do
+        [[ -s $BUNDLE/web-dist/$file ]] || missing+=("$file")
+    done
+    if (( ${#missing[@]} )); then
+        warn "Discovery or preview files missing from web-dist: ${missing[*]}. Refresh the staged web build before publishing"
+    fi
     found=$(find "$BUNDLE" \( -type l -o -name node_modules -o -name .git -o -name target -o -name '*.key' -o -name '*.pem' \
         -o -name '*.seed' -o -name '*.env' -o -name '.env' -o -name '.env.*' ! -name '.env.example' \
         -o -name '*.journal.json*' \) -print -quit)
@@ -194,7 +200,8 @@ print_plan() {
 
 Plan for https://$DOMAIN (nothing has been changed)
    1. Repeat the checks above
-   2. Install base packages and automatic security updates. Firewall: deny incoming except 22, 80 and 443
+   2. Install base packages and automatic updates. Harden SSH only with a root public key and validated settings.
+      Apply network sysctls and enable IPv4 + IPv6 UFW for SSH, HTTP and HTTPS.
    3. Install Node 24 (NodeSource), $(sed -nE 's/.*"packageManager": *"(pnpm@[0-9.]+).*/\1/p' "$BUNDLE/app/package.json"), PostgreSQL 17 (PGDG) and Caddy, each from its own signed repository
    4. Download Stockfish 19, require SHA-256 $STOCKFISH_SHA256, install /usr/local/bin/stockfish
    5. Create the users duskchess-game, duskchess-signer and duskchess-engine, and $APP, $ETC and $STATE
@@ -238,6 +245,100 @@ wait_for() { # seconds, command
     done
 }
 
+ssh_policy_ok() {
+    local effective client=${SSH_CONNECTION:-}
+    client=${client%% *}
+    client=${client:-127.0.0.1}
+    sshd -t || return 1
+    # OpenSSH uses the first value it reads. Detect earlier cloud-init settings and Match blocks.
+    effective=$(sshd -T -C "user=root,addr=$client,host=$client") || return 1
+    local expected
+    for expected in 'passwordauthentication no' 'kbdinteractiveauthentication no' 'pubkeyauthentication yes' \
+        'permitrootlogin (prohibit-password|without-password)' 'maxauthtries 3' 'x11forwarding no' \
+        'allowagentforwarding no' 'authenticationmethods (any|publickey)'; do
+        grep -Eq "^$expected$" <<< "$effective" || return 1
+    done
+    grep -Eq '^authorizedkeysfile (.* )?(\.ssh/authorized_keys|%h/\.ssh/authorized_keys|/root/\.ssh/authorized_keys)( |$)' <<< "$effective"
+}
+
+harden_ssh() {
+    local keys=/root/.ssh/authorized_keys file=/etc/ssh/sshd_config.d/99-duskchess-hardening.conf
+    if [[ ! -s $keys || ! -f $keys || -L $keys ]] || ! ssh-keygen -l -f "$keys" >/dev/null 2>&1; then
+        warn "SSH unchanged. Install and test a root public key in $keys and repeat setup"
+        return
+    fi
+    local path
+    for path in /root /root/.ssh "$keys"; do
+        if [[ $(stat -c %u "$path") != 0 ]] || (( 8#$(stat -c %a "$path") & 022 )); then
+            warn "SSH unchanged. Check ownership and write permissions on $path"
+            return
+        fi
+    done
+    install -d -m 0755 /etc/ssh/sshd_config.d
+    [[ ! -L $file ]] || die "$file must not be a symbolic link"
+    cat > "$WORK/ssh.conf" <<'EOF'
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+ChallengeResponseAuthentication no
+PermitRootLogin prohibit-password
+MaxAuthTries 3
+X11Forwarding no
+AllowAgentForwarding no
+EOF
+    if cmp -s "$WORK/ssh.conf" "$file"; then
+        ssh_policy_ok || die "SSH settings are shadowed or key login is unavailable. Check sshd -T and earlier drop-ins"
+        return
+    fi
+    sshd -t || die 'existing SSH configuration is invalid'
+    if [[ -f $file ]]; then cp -p "$file" "$WORK/ssh.previous"; fi
+    install -m 0644 "$WORK/ssh.conf" "$file"
+    if ! ssh_policy_ok || ! systemctl reload ssh.service; then
+        if [[ -f $WORK/ssh.previous ]]; then cp -p "$WORK/ssh.previous" "$file"; else rm -f -- "$file"; fi
+        die 'SSH validation or reload failed. Restored the previous file. Check sshd -T, earlier drop-ins and root public-key access'
+    fi
+    say 'SSH policy validated and reloaded. Confirm a second key login before closing this session'
+}
+
+harden_network() {
+    cat > "$WORK/network.conf" <<'EOF'
+net.ipv4.tcp_syncookies = 1
+net.ipv4.conf.all.rp_filter = 1
+net.ipv4.conf.default.rp_filter = 1
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+EOF
+    install -m 0644 "$WORK/network.conf" /etc/sysctl.d/99-duskchess-hardening.conf
+    sysctl --system > /dev/null
+}
+
+setup_firewall() {
+    local active=false ipv6_changed=false client='' ssh_port=''
+    read -r client _ _ ssh_port <<< "${SSH_CONNECTION:-}" || true
+    if [[ $(LC_ALL=C ufw status) == *'Status: active'* ]]; then active=true; fi
+    if ! grep -qx 'IPV6=yes' /etc/default/ufw; then
+        sed -i '/^[[:space:]]*IPV6=/d' /etc/default/ufw
+        printf '\nIPV6=yes\n' >> /etc/default/ufw
+        ipv6_changed=true
+    fi
+    grep -qx 'IPV6=yes' /etc/default/ufw || die 'UFW IPv6 is disabled'
+    # Preserve tighter admin rules on repeat runs and retain access during an IPv6 migration.
+    if ! $active; then
+        ufw allow 22/tcp
+        if [[ $ssh_port =~ ^[0-9]+$ && $ssh_port != 22 ]]; then ufw allow "$ssh_port/tcp"; fi
+    elif $ipv6_changed && [[ $client == *:* && $ssh_port =~ ^[0-9]+$ ]]; then
+        ufw allow from "$client" to any port "$ssh_port" proto tcp
+    fi
+    ufw default deny incoming
+    ufw default allow outgoing
+    ufw allow 80/tcp
+    ufw allow 443/tcp
+    ufw --force enable
+    if $active && $ipv6_changed; then ufw reload; fi
+    LC_ALL=C ufw status | grep -F '(v6)' > /dev/null || die 'UFW reports no active IPv6 rules'
+}
+
 install_base() {
     # A new server is often still installing its own updates.
     if command -v cloud-init > /dev/null; then timeout 600 cloud-init status --wait > /dev/null || true; fi
@@ -247,19 +348,9 @@ install_base() {
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 EOF
-    ufw default deny incoming
-    ufw default allow outgoing
-    # Only on the first run: a repeat must not undo a stricter SSH rule made since.
-    if [[ $(ufw status) != *'Status: active'* ]]; then
-        ufw allow 22/tcp
-        # Never lock out the session that is doing this.
-        local ssh_port=${SSH_CONNECTION:-}
-        ssh_port=${ssh_port##* }
-        if [[ $ssh_port =~ ^[0-9]+$ && $ssh_port != 22 ]]; then ufw allow "$ssh_port/tcp"; fi
-    fi
-    ufw allow 80/tcp
-    ufw allow 443/tcp
-    ufw --force enable
+    harden_ssh
+    setup_firewall
+    harden_network
 }
 
 add_repository() { # name, key url, "url suite component"

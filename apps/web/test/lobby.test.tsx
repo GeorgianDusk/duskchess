@@ -14,7 +14,7 @@ const lobby = async (change: Partial<FakeServer["lobby"]> = {}, setup: Parameter
   const server = setup.server ?? new FakeServer();
   server.lobby = { ...server.lobby, ...change };
   const shown = await showApp({ ...setup, server });
-  await until(() => !text().includes("Connecting to the game server"), "the lobby arrives");
+  await until(() => !text().includes("Connecting…"), "the lobby arrives");
   return shown;
 };
 const rows = (): string[] => [...document.querySelectorAll(".tables li")].map((li) => text(li));
@@ -79,7 +79,7 @@ describe("open tables", () => {
 describe("nobody is there", () => {
   it("pretends nothing, and offers a board to play with that sends nothing", async () => {
     const { server } = await lobby();
-    expect(text()).toContain("Nobody is waiting right now.");
+    expect(text()).toContain("No open tables yet. Click Play now to start one and invite a friend.");
     await click(tab("Live games"));
     expect(text()).toContain("No game is being played right now.");
     expect(text()).not.toMatch(/\d+ (?:players|online|games)/i);
@@ -240,7 +240,7 @@ describe("the entry of a $DUSK table", () => {
     const { server } = await open(2_000_000_000n);
     expect(picks()).toEqual(["1", "2"]);
     await type(amount(), "5");
-    expect(prize()).toBe("Max entry on this contract is 2 $DUSK.");
+    expect(prize()).toBe("Max entry is 2 $DUSK.");
     expect(amount().getAttribute("aria-invalid")).toBe("true");
     expect(button("Open table").disabled).toBe(true);
     await submit(document.querySelector("form.create"));
@@ -287,7 +287,7 @@ describe("what a $DUSK table asks for first", () => {
 
   it("is a signature once a wallet is there, or another one after a change of accounts", async () => {
     await open({ wallet: fakeWallet() });
-    expect(text(gate())).toMatch(/^Sign in with \S+…\S+Sign in with your walletFree signature · moves no funds\.$/);
+    expect(text(gate())).toMatch(/^Sign in with \S+…\S+Sign in with your walletFree\. No \$DUSK leaves your wallet\.$/);
     await cleanUp();
     const server = new FakeServer();
     server.session = { ...server.session, account: BLACK };
@@ -496,14 +496,14 @@ describe("a shared link", () => {
     expect(server.sent("seek.join")).toEqual([{ code: CODE }]);
   });
 
-  it("names the entry, the prize and the gas before one joins for $DUSK", async () => {
+  it("names the entry, the prize and the network fee before one joins for $DUSK", async () => {
     const server = new FakeServer();
     server.session = { ...server.session, account: WHITE };
     server.invites[CODE] = invite({ kind: "STAKED", stakeLux: "500000000000" });
     await showApp({ path: `/join/${CODE}`, server, wallet: fakeWallet() });
     await until(() => hasButton("Join · 500 $DUSK") && !button("Join · 500 $DUSK").disabled);
     expect(text(document.querySelector(".terms"))).toContain("500 $DUSK entry each · 1,000 $DUSK prize");
-    expect(text(document.querySelector(".narrow > .hint"))).toBe("Requires 500 $DUSK + ~0.06 $DUSK gas. Approved in the next step.");
+    expect(text(document.querySelector(".narrow > .hint"))).toBe("You’ll need 500 $DUSK + ~0.06 $DUSK network fee. You approve it in the next step.");
     expect(hasButton("Join the game")).toBe(false);
     await click(button("Join · 500 $DUSK"));
     expect(server.sent("seek.join")).toEqual([{ code: CODE }]);

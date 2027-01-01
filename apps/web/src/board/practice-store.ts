@@ -59,7 +59,7 @@ export type ReadFen = Readonly<{ ok: true; fen: string }> | Readonly<{ ok: false
 /** A FEN someone pasted. `chess.js` lets a few impossible things through, so those are caught here. */
 export function readFen(typed: string): ReadFen {
   const text = typed.trim();
-  if (text === "") return { ok: false, why: "Paste a FEN first." };
+  if (text === "") return { ok: false, why: "Paste a position first." };
   const fields = text.split(/\s+/);
   let chess: Chess;
   try {

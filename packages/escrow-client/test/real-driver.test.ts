@@ -174,7 +174,7 @@ describe("the caps come from get_status()", () => {
         { match: null, status: { ...STATUS, maxStakeLux }, height: 1_000n, account: WHITE }
       );
     expect(create(2_000_000_000n, 2_000_000_000n).ok).toBe(true);
-    expect(create(2_000_000_001n, 2_000_000_000n)).toMatchObject({ ok: false, reason: "The stake can be at most 2 DUSK." });
+    expect(create(2_000_000_001n, 2_000_000_000n)).toMatchObject({ ok: false, reason: "The entry can be at most 2 DUSK." });
     expect(create(5_000_000_000n, 5_000_000_000n).ok).toBe(true);
   });
 

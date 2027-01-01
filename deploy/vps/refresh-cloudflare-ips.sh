@@ -36,14 +36,14 @@ add_ranges https://www.cloudflare.com/ips-v6 '^[0-9a-f:]*:[0-9a-f:]*/[1-9][0-9]{
 new=$(mktemp /etc/duskchess/.caddy.env.XXXXXX)
 trap 'rm -f -- "$new"' EXIT
 printf 'GAME_DOMAIN=%s\nCLOUDFLARE_CIDRS="%s"\n' "$domain" "${ranges[*]}" > "$new"
+# A release can change the Caddyfile even when every range is unchanged.
+runuser -u caddy -- env HOME=/var/lib/caddy "GAME_DOMAIN=$domain" "CLOUDFLARE_CIDRS=${ranges[*]}" \
+    caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile || fail 'caddy validate refused the configuration'
 if cmp -s "$new" "$env_file"; then
     echo "Cloudflare ranges are current (${#ranges[@]})."
     exit 0
 fi
 
-# Caddy parses every range here, so a malformed one never reaches the live configuration.
-runuser -u caddy -- env HOME=/var/lib/caddy "GAME_DOMAIN=$domain" "CLOUDFLARE_CIDRS=${ranges[*]}" \
-    caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile || fail 'caddy validate refused the configuration'
 mv -T -- "$new" "$env_file"
 # The reload reads caddy.env again. It drops open sockets, so it happens only on a change.
 if systemctl is-active --quiet caddy.service; then systemctl reload caddy.service; fi
